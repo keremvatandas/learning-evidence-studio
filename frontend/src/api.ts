@@ -166,10 +166,22 @@ export function getHealth(): Promise<Health> {
   return request<Health>('/health')
 }
 
-export async function getSession(): Promise<Session> {
-  const session = await request<Session>('/session')
-  csrfToken = session.csrfToken
-  return session
+/**
+ * Concurrent callers share one request: two first-visit requests would create
+ * two sessions, and the cookie could end up not matching the token kept here.
+ */
+let pendingSession: Promise<Session> | null = null
+
+export function getSession(): Promise<Session> {
+  pendingSession ??= request<Session>('/session')
+    .then((session) => {
+      csrfToken = session.csrfToken
+      return session
+    })
+    .finally(() => {
+      pendingSession = null
+    })
+  return pendingSession
 }
 
 export async function endSession(): Promise<void> {

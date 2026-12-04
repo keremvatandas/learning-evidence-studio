@@ -84,6 +84,17 @@ describe('getHealth', () => {
 describe('CSRF protection', () => {
   const ID = '11111111-1111-4111-8111-111111111111'
 
+  it('shares one in-flight session request between callers', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ csrfToken: 'only', assessment: null }),
+    )
+
+    const [first, second] = await Promise.all([getSession(), getSession()])
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(second).toBe(first)
+  })
+
   it('sends the token from getSession on every write', async () => {
     fetchMock
       .mockResolvedValueOnce(
