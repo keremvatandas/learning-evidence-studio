@@ -8,12 +8,12 @@ from flask.testing import FlaskClient
 from sqlalchemy import select
 
 from studio.app import create_app
-from studio.db import transaction
+from studio.db import read_transaction
 from studio.tables import session as session_table
 
 
 def _session_rows(app: Flask) -> list[tuple[str, str]]:
-    with app.app_context(), transaction() as conn:
+    with app.app_context(), read_transaction() as conn:
         rows = conn.execute(select(session_table.c.id, session_table.c.csrf_token)).all()
     return [(row.id, row.csrf_token) for row in rows]
 

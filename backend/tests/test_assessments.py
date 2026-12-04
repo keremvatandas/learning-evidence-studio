@@ -9,7 +9,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
-from studio.db import transaction
+from studio.db import read_transaction
 from studio.tables import assessment
 from tests.conftest import create_example, start_session
 
@@ -33,7 +33,7 @@ def _payload(**overrides: Any) -> dict[str, Any]:
 
 
 def _assessment_count(app: Flask) -> int:
-    with app.app_context(), transaction() as conn:
+    with app.app_context(), read_transaction() as conn:
         return conn.execute(select(func.count()).select_from(assessment)).scalar_one()
 
 

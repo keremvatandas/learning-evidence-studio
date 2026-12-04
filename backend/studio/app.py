@@ -19,6 +19,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         DATABASE_URL=os.environ.get("STUDIO_DATABASE_URL") or default_url,
         MAX_CONTENT_LENGTH=64 * 1024,
         SESSION_COOKIE_SECURE=False,
+        SQLITE_BUSY_TIMEOUT_MS=5000,
     )
     if config is not None:
         app.config.from_mapping(config)

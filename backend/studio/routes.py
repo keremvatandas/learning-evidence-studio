@@ -1,4 +1,4 @@
-"""HTTP handlers: parse, run one transaction, serialize."""
+"""HTTP handlers: parse, run one read or write transaction, serialize."""
 
 from uuid import UUID
 
@@ -7,7 +7,7 @@ from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
 
 from studio import assessments, examples, interview, questions, report
-from studio.db import transaction
+from studio.db import read_transaction, write_transaction
 from studio.error_handlers import API_PREFIX
 from studio.errors import ApiError
 from studio.schemas import (
@@ -32,7 +32,7 @@ api = Blueprint("api", __name__, url_prefix=API_PREFIX)
 
 @api.before_request
 def _load_session() -> None:
-    with transaction() as conn:
+    with read_transaction() as conn:
         g.studio_session = load_session(conn, request.cookies.get(COOKIE_NAME))
     if request.method not in _SAFE_METHODS and not csrf_matches(
         g.studio_session, request.headers.get("X-CSRF-Token")
@@ -86,7 +86,7 @@ def get_session() -> ResponseReturnValue:
     """Return the CSRF token and assessment, creating the session on first visit."""
     current = _current_session()
     token = None
-    with transaction() as conn:
+    with write_transaction() if current is None else read_transaction() as conn:
         if current is None:
             token, current = create_session(conn)
         owned = assessments.session_assessment(conn, current.id)
@@ -100,7 +100,7 @@ def get_session() -> ResponseReturnValue:
 def end_session() -> ResponseReturnValue:
     """Delete the session and everything it owns, and expire the cookie."""
     session_id = _session_id()
-    with transaction() as conn:
+    with write_transaction() as conn:
         delete_session(conn, session_id)
     response = Response(status=204)
     response.delete_cookie(
@@ -131,7 +131,7 @@ def put_assessment(assessment_id: UUID) -> ResponseReturnValue:
     """Create the session's assessment, or return it again on a replay."""
     session_id = _session_id()
     data = _parse(AssessmentIn)
-    with transaction() as conn:
+    with write_transaction() as conn:
         result, created = assessments.create_assessment(conn, session_id, assessment_id, data)
     return _json(result, 201 if created else 200)
 
@@ -140,7 +140,7 @@ def put_assessment(assessment_id: UUID) -> ResponseReturnValue:
 def get_assessment(assessment_id: UUID) -> ResponseReturnValue:
     """Return the full assessment."""
     session_id = _session_id()
-    with transaction() as conn:
+    with read_transaction() as conn:
         return _json(assessments.get_assessment(conn, session_id, assessment_id))
 
 
@@ -149,7 +149,7 @@ def post_drafts(assessment_id: UUID) -> ResponseReturnValue:
     """Propose questions without storing them."""
     session_id = _session_id()
     data = _parse(DraftsIn)
-    with transaction() as conn:
+    with read_transaction() as conn:
         return _json(questions.draft_questions(conn, session_id, assessment_id, data))
 
 
@@ -158,7 +158,7 @@ def put_interview(assessment_id: UUID) -> ResponseReturnValue:
     """Approve the question set and start the interview."""
     session_id = _session_id()
     data = _parse(InterviewIn)
-    with transaction() as conn:
+    with write_transaction() as conn:
         return _json(questions.approve_questions(conn, session_id, assessment_id, data))
 
 
@@ -167,7 +167,7 @@ def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     """Store or replace one answer."""
     session_id = _session_id()
     data = _parse(AnswerIn)
-    with transaction() as conn:
+    with write_transaction() as conn:
         return _json(interview.save_answer(conn, session_id, assessment_id, question_id, data))
 
 
@@ -176,7 +176,7 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     """End the interview and open the review."""
     session_id = _session_id()
     data = _parse(CompletionIn)
-    with transaction() as conn:
+    with write_transaction() as conn:
         return _json(interview.complete_interview(conn, session_id, assessment_id, data))
 
 
@@ -184,7 +184,7 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
 def get_report(assessment_id: UUID) -> ResponseReturnValue:
     """Return the evidence report."""
     session_id = _session_id()
-    with transaction() as conn:
+    with read_transaction() as conn:
         return _json(report.get_report(conn, session_id, assessment_id))
 
 
@@ -193,5 +193,5 @@ def put_review(assessment_id: UUID, goal_id: UUID) -> ResponseReturnValue:
     """Record the teacher's decision on one goal."""
     session_id = _session_id()
     data = _parse(ReviewIn)
-    with transaction() as conn:
+    with write_transaction() as conn:
         return _json(report.save_review(conn, session_id, assessment_id, goal_id, data))

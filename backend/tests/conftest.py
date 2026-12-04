@@ -55,3 +55,21 @@ def approve_example(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]
     assert approved.status_code == 200, approved.get_json()
     body: dict[str, Any] = client.get(url).get_json()
     return body
+
+
+def review_example(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]:
+    """Approve the example, answer Q1 and Q2, skip Q3 and complete; return the assessment."""
+    assessment = approve_example(client, csrf)
+    url = f"/api/assessments/{assessment['id']}"
+    q1, q2, q3 = (q["id"] for q in assessment["questions"])
+    for qid, body in [
+        (q1, {"status": "answered", "text": "Nothing was found, so 404 is honest."}),
+        (q2, {"status": "answered", "text": "Retry once, then return 503."}),
+        (q3, {"status": "skipped", "text": ""}),
+    ]:
+        assert client.put(f"{url}/answers/{qid}", json=body, headers=csrf).status_code == 200
+    completion = client.put(
+        f"{url}/completion", json={"revision": 2, "confirmSkipped": False}, headers=csrf
+    )
+    assert completion.get_json() == {"state": "review", "revision": 3}
+    return assessment

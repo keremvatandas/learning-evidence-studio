@@ -1,16 +1,15 @@
 """Integration tests for the report and teacher reviews, including the full journey."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from uuid import uuid4
 
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
-from studio.db import transaction
+from studio.db import read_transaction
 from studio.tables import metadata
-from tests.conftest import approve_example, start_session
+from tests.conftest import approve_example, review_example, start_session
 
 
 def _utc(value: str) -> datetime:
@@ -20,35 +19,17 @@ def _utc(value: str) -> datetime:
 
 
 def _row_counts(app: Flask) -> dict[str, int]:
-    with app.app_context(), transaction() as conn:
+    with app.app_context(), read_transaction() as conn:
         return {
             name: conn.execute(select(func.count()).select_from(table)).scalar_one()
             for name, table in metadata.tables.items()
         }
 
 
-def _in_review(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]:
-    """Approve the example, answer Q1 and Q2, skip Q3 and complete."""
-    assessment = approve_example(client, csrf)
-    url = f"/api/assessments/{assessment['id']}"
-    q1, q2, q3 = (q["id"] for q in assessment["questions"])
-    for qid, body in [
-        (q1, {"status": "answered", "text": "Nothing was found, so 404 is honest."}),
-        (q2, {"status": "answered", "text": "Retry once, then return 503."}),
-        (q3, {"status": "skipped", "text": ""}),
-    ]:
-        assert client.put(f"{url}/answers/{qid}", json=body, headers=csrf).status_code == 200
-    completion = client.put(
-        f"{url}/completion", json={"revision": 2, "confirmSkipped": False}, headers=csrf
-    )
-    assert completion.get_json() == {"state": "review", "revision": 3}
-    return assessment
-
-
 def test_full_journey(app: Flask, client: FlaskClient) -> None:
     started = datetime.now(UTC)
     csrf = start_session(client)
-    assessment = _in_review(client, csrf)
+    assessment = review_example(client, csrf)
     url = f"/api/assessments/{assessment['id']}"
     g1, g2 = (g["id"] for g in assessment["goals"])
     q1, _q2, q3 = (q["id"] for q in assessment["questions"])
@@ -113,7 +94,7 @@ def test_full_journey(app: Flask, client: FlaskClient) -> None:
 def test_rejected_review_keeps_the_previous_decision(
     client: FlaskClient, csrf: dict[str, str]
 ) -> None:
-    assessment = _in_review(client, csrf)
+    assessment = review_example(client, csrf)
     url = f"/api/assessments/{assessment['id']}"
     g2 = assessment["goals"][1]["id"]
     q1, q2, q3 = (q["id"] for q in assessment["questions"])
@@ -169,7 +150,7 @@ def test_report_and_review_need_the_review_state(client: FlaskClient, csrf: dict
 def test_other_session_cannot_read_the_report_or_review(
     app: Flask, client: FlaskClient, csrf: dict[str, str]
 ) -> None:
-    assessment = _in_review(client, csrf)
+    assessment = review_example(client, csrf)
     url = f"/api/assessments/{assessment['id']}"
     other = app.test_client()
     other_csrf = start_session(other)
