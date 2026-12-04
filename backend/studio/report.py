@@ -26,29 +26,40 @@ PENDING = ReportReview(decision=Decision.PENDING, note="", cited_question_ids=[]
 
 
 def _reviews(conn: Connection, assessment_id: UUID) -> dict[UUID, ReportReview]:
-    """Return the recorded reviews by goal id, citations in question order."""
-    cited: defaultdict[UUID, list[UUID]] = defaultdict(list)
-    for row in conn.execute(
-        select(review_citation.c.goal_id, review_citation.c.question_id)
-        .join(question, question.c.id == review_citation.c.question_id)
-        .where(question.c.assessment_id == assessment_id)
-        .order_by(question.c.position)
-    ):
-        cited[row.goal_id].append(row.question_id)
+    """Return the recorded reviews by goal id, citations in question order.
+
+    Each decision and its citations come from one statement, so they always belong together.
+    """
     rows = conn.execute(
-        select(review)
-        .join(goal, goal.c.id == review.c.goal_id)
-        .where(goal.c.assessment_id == assessment_id)
-    )
-    return {
-        row.goal_id: ReportReview(
-            decision=row.decision,
-            note=row.note,
-            cited_question_ids=cited[row.goal_id],
-            decided_at=row.decided_at,
+        select(
+            review.c.goal_id,
+            review.c.decision,
+            review.c.note,
+            review.c.decided_at,
+            review_citation.c.question_id,
         )
-        for row in rows
-    }
+        .select_from(
+            review.join(goal, goal.c.id == review.c.goal_id)
+            .outerjoin(review_citation, review_citation.c.goal_id == review.c.goal_id)
+            .outerjoin(question, question.c.id == review_citation.c.question_id)
+        )
+        .where(goal.c.assessment_id == assessment_id)
+        .order_by(question.c.position)
+    )
+    reviews: dict[UUID, ReportReview] = {}
+    for row in rows:
+        found = reviews.setdefault(
+            row.goal_id,
+            ReportReview(
+                decision=row.decision,
+                note=row.note,
+                cited_question_ids=[],
+                decided_at=row.decided_at,
+            ),
+        )
+        if row.question_id is not None:
+            found.cited_question_ids.append(row.question_id)
+    return reviews
 
 
 def get_report(conn: Connection, session_id: str, assessment_id: UUID) -> ReportOut:

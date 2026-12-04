@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+from sqlalchemy import event
 from werkzeug.test import TestResponse
 
 from studio import rules
@@ -165,3 +166,56 @@ def test_lock_timeout_is_a_clean_503(tmp_path: Path) -> None:
     assert write.status_code == 503
     assert write.get_json() == {"code": "busy", "message": "The database is busy; try again."}
     assert read.status_code == 200
+
+
+def _statements_touching_citations(app: Flask, on_statement: Callable[[str], None]) -> None:
+    engine = app.extensions["studio.engine"]
+
+    def listener(*args: Any) -> None:
+        statement: str = args[2]
+        if "review_citation" in statement and statement.lstrip().upper().startswith("SELECT"):
+            on_statement(statement)
+
+    event.listen(engine, "after_cursor_execute", listener)
+
+
+def test_report_pairs_each_decision_with_its_own_citations(
+    app: Flask, client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    assessment = review_example(client, csrf)
+    url = f"/api/assessments/{assessment['id']}"
+    g2 = assessment["goals"][1]["id"]
+    _q1, q2, q3 = (q["id"] for q in assessment["questions"])
+    old = {"decision": "follow_up", "note": "Old note.", "citedQuestionIds": [q2, q3]}
+    new = {"decision": "sufficient", "note": "New note.", "citedQuestionIds": [q2]}
+    assert client.put(f"{url}/reviews/{g2}", json=old, headers=csrf).status_code == 200
+    pause = Pause()
+    _statements_touching_citations(app, lambda _statement: pause.hold())
+    other = same_device(app, client)
+
+    built, replaced = race(
+        pause,
+        lambda: client.get(f"{url}/report"),
+        lambda: other.put(f"{url}/reviews/{g2}", json=new, headers=csrf),
+    )
+
+    assert built.status_code == replaced.status_code == 200
+    review = built.get_json()["goals"][1]["review"]
+    assert {k: review[k] for k in ("decision", "note", "citedQuestionIds")} in (old, new)
+
+
+def test_report_reads_decisions_and_citations_in_one_select(
+    app: Flask, client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    assessment = review_example(client, csrf)
+    url = f"/api/assessments/{assessment['id']}"
+    q2 = assessment["questions"][1]["id"]
+    body = {"decision": "sufficient", "note": "", "citedQuestionIds": [q2]}
+    assert client.put(f"{url}/reviews/{assessment['goals'][1]['id']}", json=body, headers=csrf)
+    statements: list[str] = []
+    _statements_touching_citations(app, statements.append)
+
+    assert client.get(f"{url}/report").status_code == 200
+
+    assert len(statements) == 1
+    assert "review.decision" in statements[0]
