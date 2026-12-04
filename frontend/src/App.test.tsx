@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -15,6 +15,7 @@ import {
   getSession,
   saveAnswer,
   type Answer,
+  type Drafts,
 } from './api'
 import {
   ASSESSMENT_ID,
@@ -378,5 +379,68 @@ describe('App', () => {
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(saveAnswer).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a response that belongs to the session before Start over', async () => {
+    sessionIn(makeAssessment({ title: 'Stored title' }))
+    let releaseDrafts: (value: Drafts) => void = () => {}
+    vi.mocked(draftQuestions).mockReturnValue(
+      new Promise((resolve) => (releaseDrafts = resolve)),
+    )
+    vi.mocked(endSession).mockResolvedValue()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+
+    freshSession()
+    await user.click(screen.getByRole('button', { name: 'Start over' }))
+    expect(await screen.findByText(example.title)).toBeInTheDocument()
+    await act(async () => releaseDrafts({ mode: 'offline', questions: drafts }))
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(example.title)).toBeInTheDocument()
+    expect(screen.queryByText('Stored title')).not.toBeInTheDocument()
+  })
+
+  it('sends one DELETE however often Start over is clicked', async () => {
+    freshSession()
+    vi.mocked(endSession).mockReturnValue(new Promise(() => {}))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.dblClick(
+      await screen.findByRole('button', { name: 'Start over' }),
+    )
+
+    expect(endSession).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
+  })
+
+  it('does not offer Start over while a write is in flight', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockReturnValue(new Promise(() => {}))
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Approve and start interview',
+      }),
+    )
+
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
   })
 })

@@ -2,11 +2,14 @@ import { createContext, useContext, useState } from 'react'
 
 /** What the app shell does for every action a view runs. */
 export interface ActionHost {
+  /** Called when a state-changing action starts; returns its end callback. */
+  beginWrite: () => () => void
   /** Take over a failure only fresh server state resolves; true if taken. */
   handleConflict: (error: unknown) => boolean
 }
 
 export const ActionHostContext = createContext<ActionHost>({
+  beginWrite: () => () => {},
   handleConflict: () => false,
 })
 
@@ -19,14 +22,19 @@ export function useAction() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(
+    action: () => Promise<void>,
+    { changesState = true } = {},
+  ): Promise<void> {
     setPending(true)
     setError(null)
+    const endWrite = changesState ? host.beginWrite() : () => {}
     try {
       await action()
     } catch (caught) {
       if (!host.handleConflict(caught)) setError(caught)
     } finally {
+      endWrite()
       setPending(false)
     }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   endSession,
@@ -72,6 +72,13 @@ export default function App() {
   const [handoff, setHandoff] = useState(false)
   // Announced after a conflict made the app reload what the server holds.
   const [notice, setNotice] = useState('')
+  // State-changing actions in flight; Start over waits for them.
+  const [writes, setWrites] = useState(0)
+  const [resetting, setResetting] = useState(false)
+  const resettingRef = useRef(false)
+  // Bumped whenever the app reloads; responses from before are ignored.
+  const [generation, setGeneration] = useState(0)
+  const generationRef = useRef(0)
 
   useEffect(() => {
     let active = true
@@ -96,7 +103,31 @@ export default function App() {
     }
   }, [attempt])
 
+  function newGeneration() {
+    generationRef.current += 1
+    setGeneration(generationRef.current)
+  }
+
+  /** Wrap a view callback so it does nothing once the app has reloaded. */
+  function current<A extends unknown[]>(apply: (...args: A) => void) {
+    const owner = generation
+    return (...args: A) => {
+      if (owner === generationRef.current) apply(...args)
+    }
+  }
+
+  function beginWrite() {
+    setWrites((count) => count + 1)
+    let ended = false
+    return () => {
+      if (ended) return
+      ended = true
+      setWrites((count) => count - 1)
+    }
+  }
+
   function reload() {
+    newGeneration()
     setStatus('loading')
     setError(null)
     setNotice('')
@@ -104,7 +135,7 @@ export default function App() {
     setExample(null)
     setDrafts(null)
     setHandoff(false)
-    setAttempt((current) => current + 1)
+    setAttempt((count) => count + 1)
   }
 
   /**
@@ -119,21 +150,29 @@ export default function App() {
     ) {
       return false
     }
+    newGeneration()
     setNotice(CONFLICT_NOTICE)
-    setAttempt((current) => current + 1)
+    setAttempt((count) => count + 1)
     return true
   }
 
   async function startOver() {
+    if (resettingRef.current) return
+    resettingRef.current = true
+    setResetting(true)
     try {
       await endSession()
       reload()
     } catch (caught) {
       setError(caught)
+    } finally {
+      resettingRef.current = false
+      setResetting(false)
     }
   }
 
   function confirmStartOver() {
+    if (resettingRef.current) return
     if (
       window.confirm(
         'Start over? This deletes the assessment, its answers and decisions from this device.',
@@ -172,7 +211,7 @@ export default function App() {
           <QuestionReview
             assessment={assessment}
             drafts={drafts}
-            onApproved={startInterview}
+            onApproved={current(startInterview)}
           />
         )
       }
@@ -182,9 +221,9 @@ export default function App() {
           <SetupView
             content={content}
             assessment={assessment}
-            onDrafted={(created, proposed) =>
-              showDrafts(created, proposed.questions)
-            }
+            onDrafted={current((created, proposed) =>
+              showDrafts(created, proposed.questions),
+            )}
           />
         )
       )
@@ -201,7 +240,10 @@ export default function App() {
           the interview.
         </HandoffView>
       ) : (
-        <InterviewView assessment={assessment} onCompleted={finishInterview} />
+        <InterviewView
+          assessment={assessment}
+          onCompleted={current(finishInterview)}
+        />
       )
     }
     return handoff ? (
@@ -226,6 +268,7 @@ export default function App() {
             <button
               type="button"
               className="button button--secondary"
+              disabled={resetting || writes > 0}
               onClick={confirmStartOver}
             >
               Start over
@@ -247,7 +290,7 @@ export default function App() {
             />
           )}
           {status === 'ready' && (
-            <ActionHostContext value={{ handleConflict }}>
+            <ActionHostContext value={{ beginWrite, handleConflict }}>
               {renderView()}
             </ActionHostContext>
           )}

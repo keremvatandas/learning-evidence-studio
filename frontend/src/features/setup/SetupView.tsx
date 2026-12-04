@@ -27,11 +27,15 @@ export function SetupView({ content, assessment, onDrafted }: Props) {
   const { run, pending: busy, error } = useAction()
 
   function reviewDrafts() {
-    return run(async () => {
-      const current =
-        assessment ?? (await createAssessment(assessmentId, content))
-      onDrafted(current, await draftQuestions(current.id, current.revision))
-    })
+    // Drafts are proposals the server does not store; only creating writes.
+    return run(
+      async () => {
+        const current =
+          assessment ?? (await createAssessment(assessmentId, content))
+        onDrafted(current, await draftQuestions(current.id, current.revision))
+      },
+      { changesState: assessment === null },
+    )
   }
 
   return (
