@@ -1,0 +1,22 @@
+.role-band {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.role-band--teacher {
+  color: var(--color-role-teacher-text);
+  background: var(--color-role-teacher-bg);
+}
+
+.role-band--student {
+  color: var(--color-role-student-text);
+  background: var(--color-role-student-bg);
+}
+
+.role-band__text {
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: var(--space-2) var(--page-gutter);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
