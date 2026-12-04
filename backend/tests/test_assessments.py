@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from studio.db import read_transaction
 from studio.tables import assessment
-from tests.conftest import create_example, start_session
+from tests.conftest import approve_example, create_example, start_session
 
 EXAMPLE_SOURCE = (
     "def get_reservation(key):\n"
@@ -92,6 +92,18 @@ def test_replayed_create_returns_the_stored_record(
     assert replay.status_code == 200
     assert replay.get_json() == created
     assert _assessment_count(app) == 1
+
+
+def test_replay_after_setup_returns_the_stored_record(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    approved = approve_example(client, csrf)
+    example = client.get("/api/example").get_json()
+
+    replay = client.put(f"/api/assessments/{approved['id']}", json=example, headers=csrf)
+
+    assert replay.status_code == 200
+    assert replay.get_json() == approved
 
 
 def test_second_assessment_in_one_session_conflicts(

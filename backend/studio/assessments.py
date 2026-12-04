@@ -104,40 +104,54 @@ def session_assessment(conn: Connection, session_id: str) -> AssessmentRef | Non
     return None if row is None else AssessmentRef(id=row.id, state=row.state, revision=row.revision)
 
 
-def create_assessment(
-    conn: Connection, session_id: str, assessment_id: UUID, data: AssessmentIn
-) -> tuple[AssessmentOut, bool]:
-    """Create the session's assessment; a replay returns the stored one. True if created."""
+def _stored(conn: Connection, session_id: str, assessment_id: UUID) -> AssessmentOut | None:
+    """Return the session's stored assessment for a replayed create, in any state.
+
+    None means the id is free and the session has no assessment yet.
+    """
     existing = conn.execute(
         select(assessment.c.id, assessment.c.session_id).where(
             or_(assessment.c.id == assessment_id, assessment.c.session_id == session_id)
         )
     ).all()
     mine = next((row for row in existing if row.session_id == session_id), None)
-    if mine is not None and mine.id == assessment_id:  # idempotent replay
-        load_assessment(conn, session_id, assessment_id, Action.CREATE)
-        return get_assessment(conn, session_id, assessment_id), False
+    if mine is not None and mine.id == assessment_id:  # a replay reads the stored record
+        return get_assessment(conn, session_id, assessment_id)
     if any(row.id == assessment_id for row in existing):  # another session's id
         raise not_found()
     if mine is not None:
         raise ApiError(409, "assessment_exists", "This session already has an assessment.")
+    return None
+
+
+def create_assessment(
+    conn: Connection, session_id: str, assessment_id: UUID, data: AssessmentIn
+) -> tuple[AssessmentOut, bool]:
+    """Create the session's assessment; a replay returns the stored one. True if created."""
+    stored = _stored(conn, session_id, assessment_id)
+    if stored is not None:
+        return stored, False
     try:
-        conn.execute(
-            insert(assessment).values(
-                id=assessment_id,
-                session_id=session_id,
-                title=data.title,
-                source_filename=data.source_filename,
-                source_text=data.source_text,
-                state=State.SETUP,
-                revision=1,
-                created_at=datetime.now(UTC),
+        with conn.begin_nested():  # a failed insert must not abort the whole transaction
+            conn.execute(
+                insert(assessment).values(
+                    id=assessment_id,
+                    session_id=session_id,
+                    title=data.title,
+                    source_filename=data.source_filename,
+                    source_text=data.source_text,
+                    state=State.SETUP,
+                    revision=1,
+                    created_at=datetime.now(UTC),
+                )
             )
-        )
-    except IntegrityError:  # a concurrent create won the race
-        raise ApiError(
-            409, "assessment_exists", "This session already has an assessment."
-        ) from None
+    except IntegrityError:
+        # A concurrent create committed first (possible where no write lock is held up
+        # front, e.g. PostgreSQL): answer as if this request had arrived after it.
+        stored = _stored(conn, session_id, assessment_id)
+        if stored is None:
+            raise
+        return stored, False
     conn.execute(
         insert(goal),
         [

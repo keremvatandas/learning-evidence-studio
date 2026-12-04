@@ -7,14 +7,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import event
 from werkzeug.test import TestResponse
 
-from studio import rules
+from studio import assessments, rules
 from studio.app import create_app
-from tests.conftest import approve_example, review_example, start_session
+from tests.conftest import approve_example, create_example, review_example, start_session
 
 FIRST = "first-request"
 
@@ -219,3 +220,57 @@ def test_report_reads_decisions_and_citations_in_one_select(
 
     assert len(statements) == 1
     assert "review.decision" in statements[0]
+
+
+def test_concurrent_identical_creates_both_get_the_record(
+    app: Flask, client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    example = client.get("/api/example").get_json()
+    url = "/api/assessments/3f2b8c1e-5a6d-4e7f-8a9b-0c1d2e3f4a5b"
+    pause = Pause()
+    monkeypatch.setattr("studio.assessments.insert", pause.before(sqlalchemy.insert))
+    other = same_device(app, client)
+
+    first, second = race(
+        pause,
+        lambda: client.put(url, json=example, headers=csrf),
+        lambda: other.put(url, json=example, headers=csrf),
+    )
+
+    assert sorted([first.status_code, second.status_code]) == [200, 201]
+    assert first.get_json() == second.get_json()
+
+
+@pytest.mark.parametrize(
+    ("same_id", "status", "code"), [(True, 200, None), (False, 409, "assessment_exists")]
+)
+def test_create_that_loses_a_race_to_the_unique_constraint(
+    client: FlaskClient,
+    csrf: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    same_id: bool,
+    status: int,
+    code: str | None,
+) -> None:
+    """Without SQLite's write lock (PostgreSQL), a create can miss a row committed meanwhile."""
+    created = create_example(client, csrf)
+    example = client.get("/api/example").get_json()
+    real_stored = assessments._stored
+    calls: list[object] = []
+
+    def blind_first_check(*args: Any) -> object:
+        calls.append(args)
+        return None if len(calls) == 1 else real_stored(*args)
+
+    monkeypatch.setattr(assessments, "_stored", blind_first_check)
+    target = created["id"] if same_id else "7c4d2e1f-0a9b-4c8d-9e7f-6a5b4c3d2e1f"
+
+    response = client.put(f"/api/assessments/{target}", json=example, headers=csrf)
+
+    assert len(calls) == 2  # the insert failed and the stored state was read again
+    assert response.status_code == status
+    if code is None:
+        assert response.get_json() == created
+    else:
+        assert response.get_json()["code"] == code
+    assert client.get("/api/session").get_json()["assessment"]["id"] == created["id"]
