@@ -57,6 +57,7 @@ async function expectDecisions(page: Page) {
 test('teacher sets up, student answers, teacher decides', async ({
   page,
   browser,
+  baseURL,
 }) => {
   // Teacher: setup and question review.
   await page.goto('/')
@@ -122,7 +123,7 @@ test('teacher sets up, student answers, teacher decides', async ({
   }
   const other = await browser.newContext()
   const response = await other.request.get(
-    `http://127.0.0.1:5173/api/assessments/${assessment.id}/report`,
+    `${baseURL}/api/assessments/${assessment.id}/report`,
   )
   expect(response.status()).toBe(404)
   await other.close()
