@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
+  ApiError,
   saveAnswer,
   type Answer,
   type AnswerStatus,
@@ -38,6 +39,9 @@ export function QuestionStep({
   const { run, pending: saving, error } = useAction()
   // What the student asked for last; a retry repeats it with the current text.
   const [lastStatus, setLastStatus] = useState<AnswerStatus>('answered')
+  const fieldError = blank
+    ? 'Write an answer, or skip the question.'
+    : textError(error)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const ids = useId()
 
@@ -87,17 +91,17 @@ export function QuestionStep({
           value={text}
           // Not disabled: focus and context stay while the save runs.
           readOnly={saving}
-          aria-invalid={blank}
-          aria-describedby={blank ? `${ids}-error` : undefined}
+          aria-invalid={fieldError !== null}
+          aria-describedby={fieldError ? `${ids}-error` : undefined}
           onChange={(event) => onTextChange(event.target.value)}
         />
-        {blank && (
+        {fieldError && (
           <p id={`${ids}-error`} className="field-error" role="alert">
-            Write an answer, or skip the question.
+            {fieldError}
           </p>
         )}
       </div>
-      {error !== null && (
+      {error !== null && fieldError === null && (
         <ErrorAlert error={error} onRetry={() => save(lastStatus)} />
       )}
       <div className="actions">
@@ -128,4 +132,13 @@ export function QuestionStep({
       </div>
     </form>
   )
+}
+
+/** The server's message when it rejected the answer text itself. */
+function textError(error: unknown): string | null {
+  return error instanceof ApiError &&
+    error.status === 422 &&
+    error.field === 'text'
+    ? error.message
+    : null
 }

@@ -265,4 +265,30 @@ describe('InterviewView', () => {
     await screen.findByText('Question 2 of 3', { exact: false })
     expect(answerBox()).toHaveValue('Unsaved second answer')
   })
+
+  it('ties a server error on the answer text to the answer field', async () => {
+    vi.mocked(saveAnswer).mockRejectedValueOnce(
+      new ApiError(
+        422,
+        'validation_error',
+        'An answer must not be blank.',
+        'text',
+      ),
+    )
+    const { user } = renderInterview()
+
+    await user.type(answerBox(), 'Looks fine here')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'An answer must not be blank.',
+    )
+    expect(answerBox()).toBeInvalid()
+    expect(answerBox()).toHaveAccessibleDescription(
+      'An answer must not be blank.',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Try again' }),
+    ).not.toBeInTheDocument()
+  })
 })
