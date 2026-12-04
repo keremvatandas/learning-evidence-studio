@@ -1,0 +1,29 @@
+# Allowlist: the build reads only the backend lock/manifest/package and the frontend sources.
+*
+!backend/.python-version
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/studio/
+!frontend/
+
+# Never send these, even from inside the allowed directories.
+ai/
+.git
+**/.env*
+**/node_modules
+**/.venv
+**/dist
+**/instance
+**/__pycache__
+**/.*_cache
+**/.cache
+**/coverage
+**/playwright-report
+**/test-results
+**/*.db*
+**/*.sqlite*
+**/*.log
+**/.DS_Store
+**/.idea
+**/.vscode
+**/*.swp
