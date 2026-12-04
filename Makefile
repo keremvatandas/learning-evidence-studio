@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup dev lint typecheck test build check
+.PHONY: help setup dev lint typecheck test build check e2e
 
 help: ## List the available targets
-	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
 
 setup: ## Install backend (incl. dev group) and frontend dependencies
 	cd backend && uv sync --locked
@@ -30,3 +30,6 @@ build: ## Build the frontend bundle
 	cd frontend && npm run build
 
 check: lint typecheck test build ## Run every check (CI entry point)
+
+e2e: ## Run the browser journey on fresh servers (ports 8000 and 5173 must be free)
+	cd frontend && npm run test:e2e
