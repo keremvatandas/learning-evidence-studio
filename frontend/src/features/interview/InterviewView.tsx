@@ -27,6 +27,8 @@ export function InterviewView({ assessment, onCompleted }: Props) {
     const unanswered = questions.findIndex((q) => !answers.has(q.id))
     return unanswered === -1 ? questions.length : unanswered
   })
+  // Unsaved text per question; it outlives navigation and goes once saved.
+  const [drafts, setDrafts] = useState(() => new Map<string, string>())
   // Focus follows navigation, but not the first render (the h1 has it then).
   const [navigated, setNavigated] = useState(false)
 
@@ -37,6 +39,11 @@ export function InterviewView({ assessment, onCompleted }: Props) {
 
   function saved(answer: Answer) {
     setAnswers((current) => new Map(current).set(answer.questionId, answer))
+    setDrafts((current) => {
+      const next = new Map(current)
+      next.delete(answer.questionId)
+      return next
+    })
     goTo(index + 1)
   }
 
@@ -67,7 +74,12 @@ export function InterviewView({ assessment, onCompleted }: Props) {
             assessmentId={assessment.id}
             question={question}
             goal={goal}
-            saved={answers.get(question.id)}
+            text={
+              drafts.get(question.id) ?? answers.get(question.id)?.text ?? ''
+            }
+            onTextChange={(text) =>
+              setDrafts((current) => new Map(current).set(question.id, text))
+            }
             focusOnMount={navigated}
             onSaved={saved}
             onPrevious={index > 0 ? () => goTo(index - 1) : undefined}

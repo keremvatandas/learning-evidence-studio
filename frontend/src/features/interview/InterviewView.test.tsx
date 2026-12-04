@@ -240,4 +240,29 @@ describe('InterviewView', () => {
     expect(answerBox()).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Skip question' })).toBeDisabled()
   })
+
+  it('keeps an unsaved answer when going back and forth', async () => {
+    vi.mocked(saveAnswer)
+      .mockImplementationOnce(async (_, questionId, input) =>
+        answer(questionId, input),
+      )
+      .mockRejectedValueOnce(
+        new ApiError(0, 'network_error', 'Cannot reach the server.'),
+      )
+    const { user } = renderInterview()
+
+    await user.type(answerBox(), 'First answer')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await screen.findByText('Question 2 of 3', { exact: false })
+    await user.type(answerBox(), 'Unsaved second answer')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await screen.findByRole('alert')
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(answerBox()).toHaveValue('First answer')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+
+    await screen.findByText('Question 2 of 3', { exact: false })
+    expect(answerBox()).toHaveValue('Unsaved second answer')
+  })
 })

@@ -14,7 +14,9 @@ interface Props {
   assessmentId: string
   question: Question
   goal: Goal
-  saved: Answer | undefined
+  /** The answer as it stands in the field, saved or not. */
+  text: string
+  onTextChange: (text: string) => void
   focusOnMount: boolean
   onSaved: (answer: Answer) => void
   /** Absent on the first question. */
@@ -26,12 +28,12 @@ export function QuestionStep({
   assessmentId,
   question,
   goal,
-  saved,
+  text,
+  onTextChange,
   focusOnMount,
   onSaved,
   onPrevious,
 }: Props) {
-  const [text, setText] = useState(saved?.text ?? '')
   const [blank, setBlank] = useState(false)
   const { run, pending: saving, error } = useAction()
   // What the student asked for last; a retry repeats it with the current text.
@@ -87,7 +89,7 @@ export function QuestionStep({
           readOnly={saving}
           aria-invalid={blank}
           aria-describedby={blank ? `${ids}-error` : undefined}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => onTextChange(event.target.value)}
         />
         {blank && (
           <p id={`${ids}-error`} className="field-error" role="alert">
