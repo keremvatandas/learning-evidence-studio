@@ -7,6 +7,7 @@ import {
   type SavedReview,
 } from '../../api'
 import { ErrorAlert } from '../../components/ErrorAlert'
+import { useAction } from '../../useAction'
 import { DECISION_LABELS, FACTOR_LABELS, questionLabel } from '../../labels'
 import './DecisionForm.css'
 
@@ -30,13 +31,13 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
   )
   const [note, setNote] = useState(review.note)
   const [cited, setCited] = useState(() => new Set(review.citedQuestionIds))
-  const [saving, setSaving] = useState(false)
+  const { run, pending: saving, error } = useAction()
   const [status, setStatus] = useState('')
-  const [fieldError, setFieldError] = useState<{
-    field: Field
-    message: string
-  } | null>(null)
-  const [error, setError] = useState<unknown>(null)
+  // Checked here before sending; the server checks everything else.
+  const [missingDecision, setMissingDecision] = useState(false)
+  const fieldError = missingDecision
+    ? { field: 'decision' as const, message: 'Choose a decision.' }
+    : toFieldError(error)
 
   const errorId = (field: Field) => `${ids}-${field}-error`
   const errorFor = (field: Field) =>
@@ -52,17 +53,12 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
     })
   }
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault()
     setStatus('')
-    setError(null)
-    if (decision === null) {
-      setFieldError({ field: 'decision', message: 'Choose a decision.' })
-      return
-    }
-    setFieldError(null)
-    setSaving(true)
-    try {
+    setMissingDecision(decision === null)
+    if (decision === null) return
+    void run(async () => {
       const saved = await saveReview(assessmentId, goal.id, {
         decision,
         note,
@@ -73,16 +69,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
       })
       onSaved(saved)
       setStatus('Decision saved.')
-    } catch (caught) {
-      const field = toField(caught)
-      if (field && caught instanceof ApiError) {
-        setFieldError({ field, message: caught.message })
-      } else {
-        setError(caught)
-      }
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   return (
@@ -147,7 +134,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
         />
       </fieldset>
 
-      {error !== null && <ErrorAlert error={error} />}
+      {error !== null && fieldError === null && <ErrorAlert error={error} />}
       <div className="actions">
         <button type="submit" className="button" disabled={saving}>
           Save decision
@@ -168,8 +155,10 @@ function FieldError({ id, message }: { id: string; message: string | null }) {
   ) : null
 }
 
-/** Which control a 422 belongs to, e.g. "citedQuestionIds.0" → the citations. */
-function toField(error: unknown): Field | null {
+/** The control a 422 belongs to, e.g. "citedQuestionIds.0" → the citations. */
+function toFieldError(
+  error: unknown,
+): { field: Field; message: string } | null {
   if (!(error instanceof ApiError) || error.status !== 422 || !error.field) {
     return null
   }
@@ -177,6 +166,6 @@ function toField(error: unknown): Field | null {
   return field === 'decision' ||
     field === 'note' ||
     field === 'citedQuestionIds'
-    ? field
+    ? { field, message: error.message }
     : null
 }

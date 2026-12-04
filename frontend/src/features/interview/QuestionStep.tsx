@@ -8,6 +8,7 @@ import {
 } from '../../api'
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { FACTOR_LABELS, goalLabel } from '../../labels'
+import { useAction } from '../../useAction'
 
 interface Props {
   assessmentId: string
@@ -32,8 +33,7 @@ export function QuestionStep({
 }: Props) {
   const [text, setText] = useState(saved?.text ?? '')
   const [blank, setBlank] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const { run, pending: saving, error } = useAction()
   const [lastAttempt, setLastAttempt] = useState<AnswerInput | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const ids = useId()
@@ -42,16 +42,11 @@ export function QuestionStep({
     if (focusOnMount) headingRef.current?.focus()
   }, [focusOnMount])
 
-  async function save(input: AnswerInput) {
-    setSaving(true)
-    setError(null)
+  function save(input: AnswerInput) {
     setLastAttempt(input)
-    try {
-      onSaved(await saveAnswer(assessmentId, question.id, input))
-    } catch (caught) {
-      setError(caught)
-      setSaving(false)
-    }
+    return run(async () =>
+      onSaved(await saveAnswer(assessmentId, question.id, input)),
+    )
   }
 
   function submit(event: FormEvent) {

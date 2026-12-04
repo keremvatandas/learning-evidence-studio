@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  ApiError,
   endSession,
   getAssessment,
   getExample,
@@ -19,6 +20,7 @@ import { InterviewView } from './features/interview/InterviewView'
 import { ReportView } from './features/report/ReportView'
 import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
+import { ActionHostContext } from './useAction'
 import './App.css'
 
 /** The step and role follow from the server's state, never from the client. */
@@ -32,6 +34,15 @@ const ROLE: Record<AssessmentState, Role> = {
   interview: 'Student',
   review: 'Teacher',
 }
+
+/** 409s that mean the client's picture of the assessment is out of date. */
+const CONFLICT_CODES = new Set([
+  'stale_revision',
+  'invalid_state',
+  'assessment_exists',
+])
+const CONFLICT_NOTICE =
+  'The assessment changed elsewhere, so this page now shows its current state.'
 
 interface Start {
   assessment: Assessment | null
@@ -59,6 +70,8 @@ export default function App() {
   const [drafts, setDrafts] = useState<DraftQuestion[] | null>(null)
   // Transient: a handoff shows only right after its transition, never on reload.
   const [handoff, setHandoff] = useState(false)
+  // Announced after a conflict made the app reload what the server holds.
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     let active = true
@@ -67,6 +80,9 @@ export default function App() {
         if (!active) return
         setAssessment(start.assessment)
         setExample(start.example)
+        // Question drafts still apply while the assessment is in setup.
+        if (start.assessment?.state !== 'setup') setDrafts(null)
+        setHandoff(false)
         setStatus('ready')
       },
       (caught: unknown) => {
@@ -83,11 +99,29 @@ export default function App() {
   function reload() {
     setStatus('loading')
     setError(null)
+    setNotice('')
     setAssessment(null)
     setExample(null)
     setDrafts(null)
     setHandoff(false)
     setAttempt((current) => current + 1)
+  }
+
+  /**
+   * A conflict is resolved by reading the server's state again, in place:
+   * views that still apply keep their unsaved input, and nothing is resent.
+   */
+  function handleConflict(caught: unknown): boolean {
+    if (
+      !(caught instanceof ApiError) ||
+      caught.status !== 409 ||
+      !CONFLICT_CODES.has(caught.code)
+    ) {
+      return false
+    }
+    setNotice(CONFLICT_NOTICE)
+    setAttempt((current) => current + 1)
+    return true
   }
 
   async function startOver() {
@@ -110,17 +144,20 @@ export default function App() {
   }
 
   function showDrafts(created: Assessment, proposed: DraftQuestion[]) {
+    setNotice('')
     setAssessment(created)
     setDrafts(proposed)
   }
 
   function startInterview(started: InterviewStarted) {
+    setNotice('')
     setAssessment((current) => current && { ...current, ...started })
     setDrafts(null)
     setHandoff(true)
   }
 
   function finishInterview(completion: Completion) {
+    setNotice('')
     setAssessment((current) => current && { ...current, ...completion })
     setHandoff(true)
   }
@@ -201,7 +238,7 @@ export default function App() {
         {status === 'ready' && <StepBar current={STEP[state]} />}
         <main className="app-main">
           <p role="status" className="live-status">
-            {status === 'loading' ? 'Loading…' : ''}
+            {status === 'loading' ? 'Loading…' : notice}
           </p>
           {error !== null && (
             <ErrorAlert
@@ -209,7 +246,11 @@ export default function App() {
               onRetry={status === 'error' ? reload : startOver}
             />
           )}
-          {status === 'ready' && renderView()}
+          {status === 'ready' && (
+            <ActionHostContext value={{ handleConflict }}>
+              {renderView()}
+            </ActionHostContext>
+          )}
         </main>
       </div>
     </>

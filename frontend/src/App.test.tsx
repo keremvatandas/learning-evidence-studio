@@ -13,6 +13,7 @@ import {
   getExample,
   getReport,
   getSession,
+  saveAnswer,
   type Answer,
 } from './api'
 import {
@@ -40,6 +41,9 @@ vi.mock('./api', async (importOriginal) => ({
   completeInterview: vi.fn(),
   getReport: vi.fn(),
 }))
+
+const CONFLICT_NOTICE =
+  'The assessment changed elsewhere, so this page now shows its current state.'
 
 const offline = () =>
   new ApiError(0, 'network_error', 'Cannot reach the server.')
@@ -314,5 +318,65 @@ describe('App', () => {
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
     expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
+  })
+
+  it('follows the server after a conflict on approval', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockRejectedValue(
+      new ApiError(409, 'stale_revision', 'The assessment has changed.'),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+    await screen.findByRole('heading', { name: 'Review question drafts' })
+
+    // Meanwhile another tab approved the questions.
+    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    await user.click(
+      screen.getByRole('button', { name: 'Approve and start interview' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Assessment interview',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Student')).toBeInTheDocument()
+    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(approveQuestions).toHaveBeenCalledOnce()
+  })
+
+  it('follows the server after a conflict on saving an answer', async () => {
+    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    vi.mocked(saveAnswer).mockRejectedValue(
+      new ApiError(409, 'invalid_state', 'Cannot answer while in review.'),
+    )
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Your answer' }),
+      'Late answer',
+    )
+
+    // Meanwhile the interview was finished elsewhere.
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
+    expect(saveAnswer).toHaveBeenCalledOnce()
   })
 })

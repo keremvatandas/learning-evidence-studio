@@ -10,6 +10,7 @@ import { ErrorAlert } from '../../components/ErrorAlert'
 import { SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
 import { goalLabel } from '../../labels'
+import { useAction } from '../../useAction'
 import './SetupView.css'
 
 interface Props {
@@ -23,21 +24,14 @@ interface Props {
 export function SetupView({ content, assessment, onDrafted }: Props) {
   // One id per setup: a retried create replays the same request.
   const [assessmentId] = useState(() => crypto.randomUUID())
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const { run, pending: busy, error } = useAction()
 
-  async function reviewDrafts() {
-    setBusy(true)
-    setError(null)
-    try {
+  function reviewDrafts() {
+    return run(async () => {
       const current =
         assessment ?? (await createAssessment(assessmentId, content))
-      const drafts = await draftQuestions(current.id, current.revision)
-      onDrafted(current, drafts)
-    } catch (caught) {
-      setError(caught)
-      setBusy(false)
-    }
+      onDrafted(current, await draftQuestions(current.id, current.revision))
+    })
   }
 
   return (

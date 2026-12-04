@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import {
   approveQuestions,
   type Assessment,
@@ -14,6 +13,7 @@ import {
   pluralize,
   questionLabel,
 } from '../../labels'
+import { useAction } from '../../useAction'
 import './QuestionReview.css'
 
 interface Props {
@@ -23,23 +23,17 @@ interface Props {
 }
 
 export function QuestionReview({ assessment, drafts, onApproved }: Props) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const { run, pending: busy, error } = useAction()
   const goalPosition = new Map(
     assessment.goals.map((goal) => [goal.id, goal.position]),
   )
 
-  async function approve() {
-    setBusy(true)
-    setError(null)
-    try {
+  function approve() {
+    return run(async () =>
       onApproved(
         await approveQuestions(assessment.id, assessment.revision, drafts),
-      )
-    } catch (caught) {
-      setError(caught)
-      setBusy(false)
-    }
+      ),
+    )
   }
 
   return (

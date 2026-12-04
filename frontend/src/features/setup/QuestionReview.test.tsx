@@ -76,25 +76,34 @@ describe('QuestionReview', () => {
     expect(onApproved).toHaveBeenCalledWith(started)
   })
 
-  it('shows a failed approval and lets the teacher retry', async () => {
-    vi.mocked(approveQuestions).mockRejectedValue(
-      new ApiError(409, 'stale_revision', 'The assessment has changed.'),
-    )
+  it('shows a failed approval and approves on retry', async () => {
+    const started = { state: 'interview' as const, revision: 3, questions }
+    vi.mocked(approveQuestions)
+      .mockRejectedValueOnce(
+        new ApiError(0, 'network_error', 'Cannot reach the server.'),
+      )
+      .mockResolvedValueOnce(started)
+    const onApproved = vi.fn()
     const user = userEvent.setup()
     render(
       <QuestionReview
         assessment={assessment}
         drafts={drafts}
-        onApproved={vi.fn()}
+        onApproved={onApproved}
       />,
     )
 
     await user.click(
       screen.getByRole('button', { name: 'Approve and start interview' }),
     )
-    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Cannot reach the server.',
+    )
+    expect(onApproved).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
 
-    expect(approveQuestions).toHaveBeenCalledTimes(2)
+    expect(onApproved).toHaveBeenCalledWith(started)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('explains when no drafts are available', () => {

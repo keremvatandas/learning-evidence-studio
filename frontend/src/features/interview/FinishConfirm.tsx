@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { ErrorAlert } from '../../components/ErrorAlert'
+import { useAction } from '../../useAction'
 import './FinishConfirm.css'
 
 interface Props {
@@ -18,23 +19,15 @@ export function FinishConfirm({
   onPrevious,
   focusOnMount = false,
 }: Props) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
+  const { run, pending: busy, error } = useAction()
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     if (focusOnMount) headingRef.current?.focus()
   }, [focusOnMount])
 
-  async function finish() {
-    setBusy(true)
-    setError(null)
-    try {
-      await onFinish()
-    } catch (caught) {
-      setError(caught)
-      setBusy(false)
-    }
+  function finish() {
+    return run(onFinish)
   }
 
   return (
