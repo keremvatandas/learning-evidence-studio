@@ -206,4 +206,38 @@ describe('InterviewView', () => {
     expect(completeInterview).toHaveBeenCalledWith(ASSESSMENT_ID, 2)
     expect(onCompleted).toHaveBeenCalledWith({ state: 'review', revision: 3 })
   })
+
+  it('retries with the text currently in the field', async () => {
+    vi.mocked(saveAnswer).mockRejectedValueOnce(
+      new ApiError(0, 'network_error', 'Cannot reach the server.'),
+    )
+    const { user } = renderInterview()
+
+    await user.type(answerBox(), 'A')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await screen.findByRole('alert')
+    await user.clear(answerBox())
+    await user.type(answerBox(), 'B')
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(vi.mocked(saveAnswer).mock.calls[1]).toEqual([
+      ASSESSMENT_ID,
+      Q1,
+      { status: 'answered', text: 'B' },
+    ])
+  })
+
+  it('keeps the answer read-only while it is being saved', async () => {
+    vi.mocked(saveAnswer).mockReturnValue(new Promise(() => {}))
+    const { user } = renderInterview()
+
+    await user.type(answerBox(), 'Draft')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await user.type(answerBox(), ' and more')
+
+    expect(answerBox()).toHaveValue('Draft')
+    expect(answerBox()).toHaveAttribute('readonly')
+    expect(answerBox()).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Skip question' })).toBeDisabled()
+  })
 })

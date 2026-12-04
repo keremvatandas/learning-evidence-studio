@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   saveAnswer,
   type Answer,
-  type AnswerInput,
+  type AnswerStatus,
   type Goal,
   type Question,
 } from '../../api'
@@ -34,7 +34,8 @@ export function QuestionStep({
   const [text, setText] = useState(saved?.text ?? '')
   const [blank, setBlank] = useState(false)
   const { run, pending: saving, error } = useAction()
-  const [lastAttempt, setLastAttempt] = useState<AnswerInput | null>(null)
+  // What the student asked for last; a retry repeats it with the current text.
+  const [lastStatus, setLastStatus] = useState<AnswerStatus>('answered')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const ids = useId()
 
@@ -42,18 +43,20 @@ export function QuestionStep({
     if (focusOnMount) headingRef.current?.focus()
   }, [focusOnMount])
 
-  function save(input: AnswerInput) {
-    setLastAttempt(input)
-    return run(async () =>
+  function save(status: AnswerStatus) {
+    const isBlank = status === 'answered' && text.trim() === ''
+    setBlank(isBlank)
+    if (isBlank) return
+    setLastStatus(status)
+    const input = { status, text: status === 'answered' ? text : '' }
+    void run(async () =>
       onSaved(await saveAnswer(assessmentId, question.id, input)),
     )
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    const isBlank = text.trim() === ''
-    setBlank(isBlank)
-    if (!isBlank) void save({ status: 'answered', text })
+    save('answered')
   }
 
   return (
@@ -80,6 +83,8 @@ export function QuestionStep({
           rows={6}
           maxLength={4000}
           value={text}
+          // Not disabled: focus and context stay while the save runs.
+          readOnly={saving}
           aria-invalid={blank}
           aria-describedby={blank ? `${ids}-error` : undefined}
           onChange={(event) => setText(event.target.value)}
@@ -90,8 +95,8 @@ export function QuestionStep({
           </p>
         )}
       </div>
-      {error !== null && lastAttempt && (
-        <ErrorAlert error={error} onRetry={() => save(lastAttempt)} />
+      {error !== null && (
+        <ErrorAlert error={error} onRetry={() => save(lastStatus)} />
       )}
       <div className="actions">
         <button type="submit" className="button" disabled={saving}>
@@ -101,7 +106,7 @@ export function QuestionStep({
           type="button"
           className="button button--secondary"
           disabled={saving}
-          onClick={() => save({ status: 'skipped', text: '' })}
+          onClick={() => save('skipped')}
         >
           Skip question
         </button>
