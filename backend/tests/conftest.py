@@ -41,3 +41,17 @@ def create_example(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]:
     assert response.status_code == 201, response.get_json()
     body: dict[str, Any] = response.get_json()
     return body
+
+
+def approve_example(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]:
+    """Create the example, approve its offline drafts and return the assessment JSON."""
+    created = create_example(client, csrf)
+    url = f"/api/assessments/{created['id']}"
+    drafts = client.post(f"{url}/drafts", json={"revision": 1, "mode": "offline"}, headers=csrf)
+    questions = drafts.get_json()["questions"]
+    approved = client.put(
+        f"{url}/interview", json={"revision": 1, "questions": questions}, headers=csrf
+    )
+    assert approved.status_code == 200, approved.get_json()
+    body: dict[str, Any] = client.get(url).get_json()
+    return body

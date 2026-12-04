@@ -1,6 +1,9 @@
 """The canonical example package "missing-record"."""
 
 from collections.abc import Sequence
+from uuid import UUID
+
+from studio.rules import Draft, Factor, normalize_newlines
 
 TITLE = "Reservation lookup"
 SOURCE_FILENAME = "reservation.py"
@@ -15,11 +18,12 @@ GOAL_TEXTS = (
     "Explain how a missing reservation is handled and justify the response.",
     "Handle a temporary store failure: propose a change and a test for the new behaviour.",
 )
-
-
-def normalize_newlines(text: str) -> str:
-    """Turn CRLF and CR line endings into LF."""
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+# (goal position, factor, prompt, first line, last line)
+QUESTIONS = (
+    (1, Factor.KNOWLEDGE, "Why does a missing reservation return 404?", 3, 4),
+    (2, Factor.APPLICATION, "How would you handle a temporary store failure?", 2, 2),
+    (2, Factor.SELF_EVALUATION, "Which assumption would your new test check?", 2, 2),
+)
 
 
 def matches_example(
@@ -32,3 +36,11 @@ def matches_example(
         and normalize_newlines(source_text) == SOURCE_TEXT
         and tuple(goal_texts) == GOAL_TEXTS
     )
+
+
+def example_drafts(goal_ids: Sequence[UUID]) -> list[Draft]:
+    """Return the example questions mapped to `goal_ids` (in goal position order)."""
+    return [
+        Draft(goal_ids[position - 1], factor, prompt, start, end)
+        for position, factor, prompt, start, end in QUESTIONS
+    ]

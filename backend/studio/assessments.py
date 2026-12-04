@@ -4,13 +4,20 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, Row, insert, or_, select
+from sqlalchemy import Connection, Row, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from studio.errors import ApiError
-from studio.lifecycle import Action, State, require
-from studio.schemas import AssessmentIn, AssessmentOut, AssessmentRef, GoalOut
-from studio.tables import assessment, goal
+from studio.lifecycle import TRANSITIONS, Action, State, require
+from studio.schemas import (
+    AnswerOut,
+    AssessmentIn,
+    AssessmentOut,
+    AssessmentRef,
+    GoalOut,
+    QuestionOut,
+)
+from studio.tables import answer, assessment, goal, question
 
 
 def not_found() -> ApiError:
@@ -30,6 +37,61 @@ def load_assessment(
         raise not_found()
     require(row.state, action)
     return row
+
+
+def check_revision(row: Row[Any], revision: int) -> None:
+    """Raise `stale_revision` unless the client saw the stored revision."""
+    if row.revision != revision:
+        raise _stale()
+
+
+def advance(conn: Connection, assessment_id: UUID, revision: int, action: Action) -> int:
+    """Apply the transition for `action` only if `revision` is current; return the new one."""
+    source, target = TRANSITIONS[action]
+    result = conn.execute(
+        update(assessment)
+        .where(
+            assessment.c.id == assessment_id,
+            assessment.c.revision == revision,
+            assessment.c.state == source,
+        )
+        .values(state=target, revision=assessment.c.revision + 1)
+    )
+    if result.rowcount == 0:
+        raise _stale()
+    return revision + 1
+
+
+def _stale() -> ApiError:
+    return ApiError(409, "stale_revision", "The assessment has changed; reload it.")
+
+
+def goal_ids(conn: Connection, assessment_id: UUID) -> list[UUID]:
+    """Return the assessment's goal ids in position order."""
+    query = select(goal.c.id).where(goal.c.assessment_id == assessment_id)
+    return list(conn.execute(query.order_by(goal.c.position)).scalars())
+
+
+def list_questions(conn: Connection, assessment_id: UUID) -> list[QuestionOut]:
+    """Return the assessment's approved questions in position order."""
+    columns = [question.c[name] for name in QuestionOut.model_fields]
+    rows = conn.execute(
+        select(*columns)
+        .where(question.c.assessment_id == assessment_id)
+        .order_by(question.c.position)
+    ).mappings()
+    return [QuestionOut.model_validate(dict(row)) for row in rows]
+
+
+def list_answers(conn: Connection, assessment_id: UUID) -> list[AnswerOut]:
+    """Return the stored answers in question order."""
+    rows = conn.execute(
+        select(answer)
+        .join(question, question.c.id == answer.c.question_id)
+        .where(question.c.assessment_id == assessment_id)
+        .order_by(question.c.position)
+    ).mappings()
+    return [AnswerOut.model_validate(dict(row)) for row in rows]
 
 
 def session_assessment(conn: Connection, session_id: str) -> AssessmentRef | None:
@@ -103,6 +165,6 @@ def get_assessment(conn: Connection, session_id: str, assessment_id: UUID) -> As
         revision=row.revision,
         created_at=row.created_at,
         goals=[GoalOut(id=g.id, position=g.position, text=g.text) for g in goals],
-        questions=[],
-        answers=[],
+        questions=list_questions(conn, assessment_id),
+        answers=list_answers(conn, assessment_id),
     )

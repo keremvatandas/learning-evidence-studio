@@ -6,11 +6,21 @@ from flask import Blueprint, Response, current_app, g, request
 from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
 
-from studio import assessments, examples
+from studio import assessments, examples, interview, questions
 from studio.db import transaction
 from studio.error_handlers import API_PREFIX
 from studio.errors import ApiError
-from studio.schemas import AssessmentIn, ExampleOut, GoalIn, SessionOut, to_api_error
+from studio.schemas import (
+    AnswerIn,
+    AssessmentIn,
+    CompletionIn,
+    DraftsIn,
+    ExampleOut,
+    GoalIn,
+    InterviewIn,
+    SessionOut,
+    to_api_error,
+)
 from studio.session import Session, create_session, csrf_matches, delete_session, load_session
 
 COOKIE_NAME = "studio_session"
@@ -131,3 +141,39 @@ def get_assessment(assessment_id: UUID) -> ResponseReturnValue:
     session_id = _session_id()
     with transaction() as conn:
         return _json(assessments.get_assessment(conn, session_id, assessment_id))
+
+
+@api.post("/assessments/<uuid:assessment_id>/drafts")
+def post_drafts(assessment_id: UUID) -> ResponseReturnValue:
+    """Propose questions without storing them."""
+    session_id = _session_id()
+    data = _parse(DraftsIn)
+    with transaction() as conn:
+        return _json(questions.draft_questions(conn, session_id, assessment_id, data))
+
+
+@api.put("/assessments/<uuid:assessment_id>/interview")
+def put_interview(assessment_id: UUID) -> ResponseReturnValue:
+    """Approve the question set and start the interview."""
+    session_id = _session_id()
+    data = _parse(InterviewIn)
+    with transaction() as conn:
+        return _json(questions.approve_questions(conn, session_id, assessment_id, data))
+
+
+@api.put("/assessments/<uuid:assessment_id>/answers/<uuid:question_id>")
+def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
+    """Store or replace one answer."""
+    session_id = _session_id()
+    data = _parse(AnswerIn)
+    with transaction() as conn:
+        return _json(interview.save_answer(conn, session_id, assessment_id, question_id, data))
+
+
+@api.put("/assessments/<uuid:assessment_id>/completion")
+def put_completion(assessment_id: UUID) -> ResponseReturnValue:
+    """End the interview and open the review."""
+    session_id = _session_id()
+    data = _parse(CompletionIn)
+    with transaction() as conn:
+        return _json(interview.complete_interview(conn, session_id, assessment_id, data))

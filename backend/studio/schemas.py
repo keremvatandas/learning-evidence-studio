@@ -1,7 +1,7 @@
 """Request and response models: camelCase JSON, snake_case Python, field limits."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -40,6 +40,8 @@ Filename = Annotated[
 GoalText = Annotated[
     str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank)
 ]
+Prompt = Annotated[str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank)]
+LineNumber = Annotated[int, Field(ge=1)]
 SourceText = Annotated[str, Field(min_length=1), AfterValidator(_fits_source_limit)]
 
 
@@ -133,3 +135,47 @@ class AssessmentOut(ApiModel):
     goals: list[GoalOut]
     questions: list[QuestionOut]
     answers: list[AnswerOut]
+
+
+class DraftQuestion(RequestModel):
+    goal_id: UUID
+    factor: Factor
+    prompt: Prompt
+    line_start: LineNumber
+    line_end: LineNumber
+
+
+class DraftsIn(RequestModel):
+    revision: int
+    mode: Literal["offline"]
+
+
+class DraftsOut(ApiModel):
+    mode: Literal["offline", "manual"]
+    questions: list[DraftQuestion]
+
+
+class InterviewIn(RequestModel):
+    revision: int
+    questions: Annotated[list[DraftQuestion], Field(min_length=3, max_length=5)]
+
+
+class InterviewOut(ApiModel):
+    state: State
+    revision: int
+    questions: list[QuestionOut]
+
+
+class AnswerIn(RequestModel):
+    status: AnswerStatus
+    text: Annotated[str, Field(max_length=4000)]
+
+
+class CompletionIn(RequestModel):
+    revision: int
+    confirm_skipped: bool
+
+
+class CompletionOut(ApiModel):
+    state: State
+    revision: int

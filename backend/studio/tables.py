@@ -75,3 +75,26 @@ goal = Table(
     Column("text", String(250), nullable=False),
     UniqueConstraint("assessment_id", "position"),
 )
+
+question = Table(
+    "question",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("assessment_id", ForeignKey("assessment.id", ondelete="CASCADE"), nullable=False),
+    Column("goal_id", ForeignKey("goal.id", ondelete="CASCADE"), nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("factor", String(32), nullable=False),
+    Column("prompt", String(500), nullable=False),
+    Column("line_start", Integer, nullable=False),
+    Column("line_end", Integer, nullable=False),
+    UniqueConstraint("assessment_id", "position"),
+)
+
+answer = Table(
+    "answer",
+    metadata,
+    Column("question_id", ForeignKey("question.id", ondelete="CASCADE"), primary_key=True),
+    Column("status", String(16), nullable=False),
+    Column("text", Text, nullable=False),
+    Column("answered_at", UtcDateTime, nullable=False),
+)
