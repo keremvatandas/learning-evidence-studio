@@ -5,18 +5,23 @@ import App from './App'
 import {
   ApiError,
   approveQuestions,
+  completeInterview,
   createAssessment,
   draftQuestions,
   endSession,
   getAssessment,
   getExample,
   getSession,
+  type Answer,
 } from './api'
 import {
   ASSESSMENT_ID,
   drafts,
   example,
   makeAssessment,
+  Q1,
+  Q2,
+  Q3,
   questions,
 } from './test/fixtures'
 
@@ -29,6 +34,8 @@ vi.mock('./api', async (importOriginal) => ({
   createAssessment: vi.fn(),
   draftQuestions: vi.fn(),
   approveQuestions: vi.fn(),
+  saveAnswer: vi.fn(),
+  completeInterview: vi.fn(),
 }))
 
 const offline = () =>
@@ -153,6 +160,23 @@ describe('App', () => {
     )
 
     expect(approveQuestions).toHaveBeenCalledWith(ASSESSMENT_ID, 1, drafts)
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device to the student',
+      }),
+    ).toHaveFocus()
+    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(screen.getByText('Student')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start over' }),
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Start interview' }))
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Assessment interview' }),
+    ).toHaveFocus()
     const order = [createAssessment, draftQuestions, approveQuestions].map(
       (fn) => vi.mocked(fn).mock.invocationCallOrder.at(-1),
     )
@@ -212,5 +236,59 @@ describe('App', () => {
 
     expect(endSession).not.toHaveBeenCalled()
     expect(screen.getByText(example.title)).toBeInTheDocument()
+  })
+
+  it('goes straight to the questions after a reload in the interview', async () => {
+    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Assessment interview' }),
+    ).toHaveFocus()
+    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(screen.getByText('Student')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start over' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('asks the student to hand the device back after finishing', async () => {
+    const answered = (questionId: string): Answer => ({
+      questionId,
+      status: 'answered',
+      text: 'Answer',
+      answeredAt: '2026-12-04T09:10:00Z',
+    })
+    sessionIn(
+      makeAssessment({
+        state: 'interview',
+        revision: 2,
+        questions,
+        answers: [Q1, Q2, Q3].map(answered),
+      }),
+    )
+    vi.mocked(completeInterview).mockResolvedValue({
+      state: 'review',
+      revision: 3,
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Finish interview' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device back to your teacher',
+      }),
+    ).toHaveFocus()
+    expect(currentStep()).toHaveTextContent('Evidence report')
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Open teacher review' }),
+    ).toBeInTheDocument()
   })
 })

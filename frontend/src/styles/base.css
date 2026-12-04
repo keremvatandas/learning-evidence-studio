@@ -143,6 +143,37 @@ h3 {
   opacity: 0.7;
 }
 
+/* Form fields */
+
+.field-label {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+}
+
+.field-input {
+  display: block;
+  width: 100%;
+  padding: var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+
+.field-input[aria-invalid='true'] {
+  border-color: var(--color-error);
+  border-width: 2px;
+}
+
+.field-error {
+  margin: var(--space-2) 0 0;
+  color: var(--color-error);
+  font-weight: 600;
+}
+
 /* Kept in the page while empty so screen readers announce what appears. */
 .live-status {
   margin: 0;

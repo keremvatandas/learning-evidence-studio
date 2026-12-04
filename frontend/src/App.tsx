@@ -6,6 +6,7 @@ import {
   getSession,
   type Assessment,
   type AssessmentState,
+  type Completion,
   type DraftQuestion,
   type Example,
   type InterviewStarted,
@@ -13,6 +14,8 @@ import {
 import { ErrorAlert } from './components/ErrorAlert'
 import { RoleBand, type Role } from './components/RoleBand'
 import { StepBar, type Step } from './components/StepBar'
+import { HandoffView } from './features/interview/HandoffView'
+import { InterviewView } from './features/interview/InterviewView'
 import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
 import './App.css'
@@ -53,6 +56,8 @@ export default function App() {
   const [assessment, setAssessment] = useState<Assessment | null>(null)
   // Transient: drafts are proposals the server does not store.
   const [drafts, setDrafts] = useState<DraftQuestion[] | null>(null)
+  // Transient: a handoff shows only right after its transition, never on reload.
+  const [handoff, setHandoff] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -80,6 +85,7 @@ export default function App() {
     setAssessment(null)
     setExample(null)
     setDrafts(null)
+    setHandoff(false)
     setAttempt((current) => current + 1)
   }
 
@@ -110,6 +116,12 @@ export default function App() {
   function startInterview(started: InterviewStarted) {
     setAssessment((current) => current && { ...current, ...started })
     setDrafts(null)
+    setHandoff(true)
+  }
+
+  function finishInterview(completion: Completion) {
+    setAssessment((current) => current && { ...current, ...completion })
+    setHandoff(true)
   }
 
   const state = assessment?.state ?? 'setup'
@@ -139,7 +151,30 @@ export default function App() {
         )
       )
     }
-    return null
+    if (!assessment) return null
+    if (state === 'interview') {
+      return handoff ? (
+        <HandoffView
+          heading="Hand the device to the student"
+          action="Start interview"
+          onContinue={() => setHandoff(false)}
+        >
+          The questions are approved. Pass the device to the student, who starts
+          the interview.
+        </HandoffView>
+      ) : (
+        <InterviewView assessment={assessment} onCompleted={finishInterview} />
+      )
+    }
+    return handoff ? (
+      <HandoffView
+        heading="Hand the device back to your teacher"
+        action="Open teacher review"
+        onContinue={() => setHandoff(false)}
+      >
+        Thank you. Your answers are saved. Pass the device back to your teacher.
+      </HandoffView>
+    ) : null
   }
 
   return (
