@@ -1,0 +1,24 @@
+.decision-chip {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  font-size: 0.875rem;
+  font-weight: 700;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.decision-chip--pending {
+  color: var(--color-chip-pending-text);
+  background: var(--color-chip-pending-bg);
+  border-style: dashed;
+}
+
+.decision-chip--sufficient {
+  color: var(--color-chip-sufficient-text);
+  background: var(--color-chip-sufficient-bg);
+}
+
+.decision-chip--follow_up {
+  color: var(--color-chip-follow-up-text);
+  background: var(--color-chip-follow-up-bg);
+}

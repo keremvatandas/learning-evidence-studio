@@ -1,4 +1,10 @@
-import type { Assessment, DraftQuestion, Example, Question } from '../api'
+import type {
+  Assessment,
+  DraftQuestion,
+  Example,
+  Question,
+  Report,
+} from '../api'
 
 export const ASSESSMENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 export const G1 = 'b1111111-1111-4111-8111-111111111111'
@@ -69,5 +75,77 @@ export function makeAssessment(
     questions: [],
     answers: [],
     ...overrides,
+  }
+}
+
+export function makeReport(): Report {
+  const { id, title, sourceFilename, sourceText } = makeAssessment()
+  const [q1, q2, q3] = questions
+  return {
+    assessment: {
+      id,
+      title,
+      sourceFilename,
+      sourceText,
+      state: 'review',
+      revision: 3,
+    },
+    goals: [
+      {
+        id: G1,
+        position: 1,
+        text: example.goals[0].text,
+        coverage: [{ questionId: Q1, factor: 'knowledge', status: 'answered' }],
+        questions: [
+          {
+            ...q1,
+            answer: {
+              status: 'answered',
+              text: 'The branch on line 3 returns <script>alert(1)</script>.',
+              answeredAt: '2026-12-04T09:10:00Z',
+            },
+          },
+        ],
+        review: {
+          decision: 'pending',
+          note: '',
+          citedQuestionIds: [],
+          decidedAt: null,
+        },
+      },
+      {
+        id: G2,
+        position: 2,
+        text: example.goals[1].text,
+        coverage: [
+          { questionId: Q2, factor: 'application', status: 'answered' },
+          { questionId: Q3, factor: 'self_evaluation', status: 'skipped' },
+        ],
+        questions: [
+          {
+            ...q2,
+            answer: {
+              status: 'answered',
+              text: 'Retry the lookup, then return 503.',
+              answeredAt: '2026-12-04T09:12:00Z',
+            },
+          },
+          {
+            ...q3,
+            answer: {
+              status: 'skipped',
+              text: '',
+              answeredAt: '2026-12-04T09:13:00Z',
+            },
+          },
+        ],
+        review: {
+          decision: 'follow_up',
+          note: 'Ask which failure the test simulates.',
+          citedQuestionIds: [Q3],
+          decidedAt: '2026-12-04T09:20:00Z',
+        },
+      },
+    ],
   }
 }

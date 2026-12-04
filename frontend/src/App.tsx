@@ -16,6 +16,7 @@ import { RoleBand, type Role } from './components/RoleBand'
 import { StepBar, type Step } from './components/StepBar'
 import { HandoffView } from './features/interview/HandoffView'
 import { InterviewView } from './features/interview/InterviewView'
+import { ReportView } from './features/report/ReportView'
 import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
 import './App.css'
@@ -174,7 +175,9 @@ export default function App() {
       >
         Thank you. Your answers are saved. Pass the device back to your teacher.
       </HandoffView>
-    ) : null
+    ) : (
+      <ReportView assessmentId={assessment.id} />
+    )
   }
 
   return (

@@ -11,6 +11,7 @@ import {
   endSession,
   getAssessment,
   getExample,
+  getReport,
   getSession,
   type Answer,
 } from './api'
@@ -19,6 +20,7 @@ import {
   drafts,
   example,
   makeAssessment,
+  makeReport,
   Q1,
   Q2,
   Q3,
@@ -36,6 +38,7 @@ vi.mock('./api', async (importOriginal) => ({
   approveQuestions: vi.fn(),
   saveAnswer: vi.fn(),
   completeInterview: vi.fn(),
+  getReport: vi.fn(),
 }))
 
 const offline = () =>
@@ -287,8 +290,29 @@ describe('App', () => {
     ).toHaveFocus()
     expect(currentStep()).toHaveTextContent('Evidence report')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
-    expect(
+
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    await user.click(
       screen.getByRole('button', { name: 'Open teacher review' }),
-    ).toBeInTheDocument()
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toHaveFocus()
+  })
+
+  it('opens the report as the teacher in step 03 after a reload', async () => {
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toHaveFocus()
+    expect(currentStep()).toHaveTextContent('Evidence report')
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
   })
 })
