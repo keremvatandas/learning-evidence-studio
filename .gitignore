@@ -222,6 +222,9 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Frontend
+node_modules/
+
 # Local project workspace
 /ai/
 .DS_Store
