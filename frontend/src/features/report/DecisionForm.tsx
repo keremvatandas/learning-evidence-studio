@@ -87,7 +87,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
 
   return (
     <form className="decision-form" onSubmit={submit} noValidate>
-      <h3 className="goal-card__heading">Your decision</h3>
+      <h3 className="goal-card__heading">Record a decision</h3>
       <fieldset
         className="decision-form__group"
         role="radiogroup"

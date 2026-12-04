@@ -10,6 +10,14 @@
   border: 0;
 }
 
+.decision-form__group legend {
+  padding: 0;
+}
+
+.decision-form .field-input {
+  margin-bottom: var(--space-4);
+}
+
 .decision-form__option {
   display: flex;
   gap: var(--space-2);

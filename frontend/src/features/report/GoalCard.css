@@ -3,6 +3,7 @@
 }
 
 .goal-card__title {
+  font-size: 1.5rem;
   display: flex;
   gap: var(--space-3);
   align-items: baseline;
@@ -109,6 +110,12 @@
 .evidence__time {
   margin-top: var(--space-2);
   font-size: 0.875rem;
+}
+
+@media (max-width: 759px) {
+  .goal-card__title {
+    font-size: 1.25rem;
+  }
 }
 
 @media print {
