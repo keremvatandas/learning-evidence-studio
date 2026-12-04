@@ -1,11 +1,16 @@
 """HTTP handlers: parse, run one transaction, serialize."""
 
-from flask import Blueprint, Response, current_app, g, jsonify, request
-from flask.typing import ResponseReturnValue
+from uuid import UUID
 
+from flask import Blueprint, Response, current_app, g, request
+from flask.typing import ResponseReturnValue
+from pydantic import BaseModel, ValidationError
+
+from studio import assessments, examples
 from studio.db import transaction
 from studio.error_handlers import API_PREFIX
 from studio.errors import ApiError
+from studio.schemas import AssessmentIn, ExampleOut, GoalIn, SessionOut, to_api_error
 from studio.session import Session, create_session, csrf_matches, delete_session, load_session
 
 COOKIE_NAME = "studio_session"
@@ -33,8 +38,30 @@ def _session_id() -> str:
     """Return the caller's session id; without one, nothing it asks for exists."""
     current = _current_session()
     if current is None:
-        raise ApiError(404, "not_found", "Not found.")
+        raise assessments.not_found()
     return current.id
+
+
+def _parse[M: BaseModel](model: type[M]) -> M:
+    try:
+        return model.model_validate_json(request.get_data())
+    except ValidationError as error:
+        raise to_api_error(error) from None
+
+
+def _json(model: BaseModel, status: int = 200) -> Response:
+    return Response(model.model_dump_json(), status=status, mimetype="application/json")
+
+
+def _set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        path="/",
+        httponly=True,
+        samesite="Strict",
+        secure=current_app.config["SESSION_COOKIE_SECURE"],
+    )
 
 
 @api.get("/health")
@@ -45,22 +72,16 @@ def health() -> dict[str, str]:
 
 @api.get("/session")
 def get_session() -> ResponseReturnValue:
-    """Return the CSRF token, creating the session and its cookie on first visit."""
+    """Return the CSRF token and assessment, creating the session on first visit."""
     current = _current_session()
     token = None
     with transaction() as conn:
         if current is None:
             token, current = create_session(conn)
-    response = jsonify({"csrfToken": current.csrf_token, "assessment": None})
+        owned = assessments.session_assessment(conn, current.id)
+    response = _json(SessionOut(csrf_token=current.csrf_token, assessment=owned))
     if token is not None:
-        response.set_cookie(
-            COOKIE_NAME,
-            token,
-            path="/",
-            httponly=True,
-            samesite="Strict",
-            secure=current_app.config["SESSION_COOKIE_SECURE"],
-        )
+        _set_cookie(response, token)
     return response
 
 
@@ -79,3 +100,34 @@ def end_session() -> ResponseReturnValue:
         secure=current_app.config["SESSION_COOKIE_SECURE"],
     )
     return response
+
+
+@api.get("/example")
+def get_example() -> ResponseReturnValue:
+    """Return the canonical example package."""
+    return _json(
+        ExampleOut(
+            title=examples.TITLE,
+            source_filename=examples.SOURCE_FILENAME,
+            source_text=examples.SOURCE_TEXT,
+            goals=[GoalIn(text=text) for text in examples.GOAL_TEXTS],
+        )
+    )
+
+
+@api.put("/assessments/<uuid:assessment_id>")
+def put_assessment(assessment_id: UUID) -> ResponseReturnValue:
+    """Create the session's assessment, or return it again on a replay."""
+    session_id = _session_id()
+    data = _parse(AssessmentIn)
+    with transaction() as conn:
+        result, created = assessments.create_assessment(conn, session_id, assessment_id, data)
+    return _json(result, 201 if created else 200)
+
+
+@api.get("/assessments/<uuid:assessment_id>")
+def get_assessment(assessment_id: UUID) -> ResponseReturnValue:
+    """Return the full assessment."""
+    session_id = _session_id()
+    with transaction() as conn:
+        return _json(assessments.get_assessment(conn, session_id, assessment_id))

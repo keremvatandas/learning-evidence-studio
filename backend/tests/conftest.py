@@ -1,6 +1,8 @@
 """Shared pytest fixtures for the API tests."""
 
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 import pytest
 from flask import Flask
@@ -30,3 +32,12 @@ def start_session(client: FlaskClient) -> dict[str, str]:
 def csrf(client: FlaskClient) -> dict[str, str]:
     """Return the CSRF header of a freshly opened session on `client`."""
     return start_session(client)
+
+
+def create_example(client: FlaskClient, csrf: dict[str, str]) -> dict[str, Any]:
+    """Create an assessment from the canonical example and return its JSON."""
+    example = client.get("/api/example").get_json()
+    response = client.put(f"/api/assessments/{uuid4()}", json=example, headers=csrf)
+    assert response.status_code == 201, response.get_json()
+    body: dict[str, Any] = response.get_json()
+    return body
