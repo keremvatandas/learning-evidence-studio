@@ -98,3 +98,19 @@ answer = Table(
     Column("text", Text, nullable=False),
     Column("answered_at", UtcDateTime, nullable=False),
 )
+
+review = Table(
+    "review",
+    metadata,
+    Column("goal_id", ForeignKey("goal.id", ondelete="CASCADE"), primary_key=True),
+    Column("decision", String(16), nullable=False),
+    Column("note", String(1000), nullable=False),
+    Column("decided_at", UtcDateTime, nullable=False),
+)
+
+review_citation = Table(
+    "review_citation",
+    metadata,
+    Column("goal_id", ForeignKey("review.goal_id", ondelete="CASCADE"), primary_key=True),
+    Column("question_id", ForeignKey("question.id", ondelete="CASCADE"), primary_key=True),
+)

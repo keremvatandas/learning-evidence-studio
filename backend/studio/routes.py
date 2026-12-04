@@ -6,7 +6,7 @@ from flask import Blueprint, Response, current_app, g, request
 from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
 
-from studio import assessments, examples, interview, questions
+from studio import assessments, examples, interview, questions, report
 from studio.db import transaction
 from studio.error_handlers import API_PREFIX
 from studio.errors import ApiError
@@ -18,6 +18,7 @@ from studio.schemas import (
     ExampleOut,
     GoalIn,
     InterviewIn,
+    ReviewIn,
     SessionOut,
     to_api_error,
 )
@@ -177,3 +178,20 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     data = _parse(CompletionIn)
     with transaction() as conn:
         return _json(interview.complete_interview(conn, session_id, assessment_id, data))
+
+
+@api.get("/assessments/<uuid:assessment_id>/report")
+def get_report(assessment_id: UUID) -> ResponseReturnValue:
+    """Return the evidence report."""
+    session_id = _session_id()
+    with transaction() as conn:
+        return _json(report.get_report(conn, session_id, assessment_id))
+
+
+@api.put("/assessments/<uuid:assessment_id>/reviews/<uuid:goal_id>")
+def put_review(assessment_id: UUID, goal_id: UUID) -> ResponseReturnValue:
+    """Record the teacher's decision on one goal."""
+    session_id = _session_id()
+    data = _parse(ReviewIn)
+    with transaction() as conn:
+        return _json(report.save_review(conn, session_id, assessment_id, goal_id, data))

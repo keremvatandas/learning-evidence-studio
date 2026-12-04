@@ -12,10 +12,14 @@ from studio.errors import ApiError
 from studio.lifecycle import ALLOWED_ACTIONS, Action, State, require
 from studio.rules import (
     AnswerStatus,
+    Coverage,
+    Decision,
     Draft,
     Factor,
+    factor_coverage,
     line_count,
     validate_answer,
+    validate_decision,
     validate_question_set,
 )
 
@@ -160,3 +164,61 @@ def test_example_drafts_map_to_goals_by_position() -> None:
     ]
     assert drafts[0].prompt == "Why does a missing reservation return 404?"
     validate_question_set(drafts, [GOAL_A, GOAL_B], line_count(examples.SOURCE_TEXT))
+
+
+ANSWERED_Q, SKIPPED_Q, OTHER_GOAL_Q = uuid4(), uuid4(), uuid4()
+GOAL_ANSWERS = {ANSWERED_Q: AnswerStatus.ANSWERED, SKIPPED_Q: AnswerStatus.SKIPPED}
+
+
+@pytest.mark.parametrize(
+    ("decision", "note", "cited"),
+    [
+        (Decision.SUFFICIENT, "", [ANSWERED_Q]),
+        (Decision.SUFFICIENT, "", [ANSWERED_Q, SKIPPED_Q]),
+        (Decision.FOLLOW_UP, "Ask again.", [SKIPPED_Q]),
+        (Decision.FOLLOW_UP, "Ask again.", [ANSWERED_Q]),
+    ],
+)
+def test_valid_decisions_pass(decision: Decision, note: str, cited: list[UUID]) -> None:
+    validate_decision(decision, note, cited, GOAL_ANSWERS)
+
+
+@pytest.mark.parametrize(
+    ("decision", "note", "cited", "field"),
+    [
+        (Decision.PENDING, "", [ANSWERED_Q], "decision"),
+        (Decision.SUFFICIENT, "", [], "citedQuestionIds"),
+        (Decision.SUFFICIENT, "fine", [SKIPPED_Q], "citedQuestionIds"),
+        (Decision.FOLLOW_UP, "Ask again.", [], "citedQuestionIds"),
+        (Decision.FOLLOW_UP, "  ", [SKIPPED_Q], "note"),
+        (Decision.SUFFICIENT, "", [ANSWERED_Q, OTHER_GOAL_Q], "citedQuestionIds"),
+        (Decision.SUFFICIENT, "", [ANSWERED_Q, ANSWERED_Q], "citedQuestionIds"),
+    ],
+)
+def test_invalid_decisions_are_rejected(
+    decision: Decision, note: str, cited: list[UUID], field: str
+) -> None:
+    with pytest.raises(ApiError) as caught:
+        validate_decision(decision, note, cited, GOAL_ANSWERS)
+    assert (caught.value.status, caught.value.code, caught.value.field) == (
+        422,
+        "validation_error",
+        field,
+    )
+
+
+def test_factor_coverage_orders_by_factor_then_position() -> None:
+    q1, q2, q3 = uuid4(), uuid4(), uuid4()
+    coverage = factor_coverage(
+        [
+            Coverage(q1, Factor.SELF_EVALUATION, AnswerStatus.SKIPPED),
+            Coverage(q2, Factor.APPLICATION, AnswerStatus.ANSWERED),
+            Coverage(q3, Factor.SELF_EVALUATION, AnswerStatus.ANSWERED),
+        ]
+    )
+
+    assert [(c.question_id, c.factor) for c in coverage] == [
+        (q2, Factor.APPLICATION),
+        (q1, Factor.SELF_EVALUATION),
+        (q3, Factor.SELF_EVALUATION),
+    ]

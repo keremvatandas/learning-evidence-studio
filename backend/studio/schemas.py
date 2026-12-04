@@ -16,7 +16,7 @@ from pydantic.alias_generators import to_camel
 
 from studio.errors import ApiError
 from studio.lifecycle import State
-from studio.rules import AnswerStatus, Factor
+from studio.rules import AnswerStatus, Decision, Factor
 
 MAX_SOURCE_BYTES = 32 * 1024
 
@@ -179,3 +179,65 @@ class CompletionIn(RequestModel):
 class CompletionOut(ApiModel):
     state: State
     revision: int
+
+
+class ReviewIn(RequestModel):
+    decision: Decision
+    note: Annotated[str, Field(max_length=1000)] = ""
+    cited_question_ids: list[UUID]
+
+
+class ReportReview(ApiModel):
+    decision: Decision
+    note: str
+    cited_question_ids: list[UUID]
+    decided_at: datetime | None
+
+
+class ReviewOut(ReportReview):
+    goal_id: UUID
+
+
+class ReportAssessment(ApiModel):
+    id: UUID
+    title: str
+    source_filename: str
+    source_text: str
+    state: State
+    revision: int
+
+
+class CoverageOut(ApiModel):
+    question_id: UUID
+    factor: Factor
+    status: AnswerStatus | None
+
+
+class ReportAnswer(ApiModel):
+    status: AnswerStatus
+    text: str
+    answered_at: datetime
+
+
+class ReportQuestion(ApiModel):
+    id: UUID
+    position: int
+    factor: Factor
+    prompt: str
+    line_start: int
+    line_end: int
+    answer: ReportAnswer | None
+
+
+class ReportGoal(ApiModel):
+    id: UUID
+    position: int
+    text: str
+    coverage: list[CoverageOut]
+    questions: list[ReportQuestion]
+    review: ReportReview
+
+
+class ReportOut(ApiModel):
+    assessment: ReportAssessment
+    goals: list[ReportGoal]
