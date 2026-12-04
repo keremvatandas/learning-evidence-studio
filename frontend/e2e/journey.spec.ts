@@ -54,6 +54,35 @@ async function expectDecisions(page: Page) {
   await expect(g2Decision).toContainText(G2_NOTE)
 }
 
+/** Under print media, what the teacher prints must be visible, not merely present. */
+async function expectPrintedDecisions(page: Page) {
+  const printed: [label: 'G1' | 'G2', decision: string, cited: string][] = [
+    ['G1', 'Sufficient evidence', 'Cited evidence: Q1'],
+    ['G2', 'Follow-up needed', 'Cited evidence: Q3'],
+  ]
+  for (const [label, decision, cited] of printed) {
+    const saved = goalCard(page, label).getByRole('region', {
+      name: 'Saved decision',
+    })
+    await expect(saved.getByText(decision, { exact: true })).toBeVisible()
+    await expect(saved.getByText(cited, { exact: true })).toBeVisible()
+  }
+  await expect(
+    goalCard(page, 'G2')
+      .getByRole('region', { name: 'Saved decision' })
+      .getByText(G2_NOTE),
+  ).toBeVisible()
+  await expect(
+    goalCard(page, 'G1').getByText(Q1_ANSWER, { exact: true }),
+  ).toBeVisible()
+
+  const controls = await page.locator('button, input, textarea').all()
+  expect(controls.length).toBeGreaterThan(0)
+  for (const control of controls) {
+    await expect(control).toBeHidden()
+  }
+}
+
 test('teacher sets up, student answers, teacher decides', async ({
   page,
   browser,
@@ -110,10 +139,7 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expectDecisions(page)
 
   await page.emulateMedia({ media: 'print' })
-  await expectDecisions(page)
-  for (const button of await page.locator('button').all()) {
-    await expect(button).toBeHidden()
-  }
+  await expectPrintedDecisions(page)
   await page.emulateMedia({ media: 'screen' })
 
   // Another device (a fresh context) cannot see this report.
