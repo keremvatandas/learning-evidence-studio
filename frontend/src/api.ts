@@ -1,4 +1,4 @@
-/** The single gateway to the backend API. */
+/** The single gateway to the backend API. Types mirror the backend schemas. */
 
 export class ApiError extends Error {
   readonly status: number
@@ -14,12 +14,239 @@ export class ApiError extends Error {
   }
 }
 
+export type AssessmentState = 'setup' | 'interview' | 'review'
+export type Factor = 'knowledge' | 'application' | 'self_evaluation'
+export type AnswerStatus = 'answered' | 'skipped'
+export type Decision = 'sufficient' | 'follow_up' | 'pending'
+
 export interface Health {
   status: string
 }
 
+export interface AssessmentRef {
+  id: string
+  state: AssessmentState
+  revision: number
+}
+
+export interface Session {
+  csrfToken: string
+  assessment: AssessmentRef | null
+}
+
+export interface GoalText {
+  text: string
+}
+
+/** What a teacher sets up; the example package has the same shape. */
+export interface AssessmentInput {
+  title: string
+  sourceFilename: string
+  sourceText: string
+  goals: GoalText[]
+}
+
+export type Example = AssessmentInput
+
+export interface Goal {
+  id: string
+  position: number
+  text: string
+}
+
+export interface DraftQuestion {
+  goalId: string
+  factor: Factor
+  prompt: string
+  lineStart: number
+  lineEnd: number
+}
+
+export interface Question extends DraftQuestion {
+  id: string
+  position: number
+}
+
+export interface AnswerInput {
+  status: AnswerStatus
+  text: string
+}
+
+export interface Answer extends AnswerInput {
+  questionId: string
+  answeredAt: string
+}
+
+export interface Assessment {
+  id: string
+  title: string
+  sourceFilename: string
+  sourceText: string
+  state: AssessmentState
+  revision: number
+  createdAt: string
+  goals: Goal[]
+  questions: Question[]
+  answers: Answer[]
+}
+
+export interface Drafts {
+  mode: 'offline' | 'manual'
+  questions: DraftQuestion[]
+}
+
+export interface InterviewStarted {
+  state: AssessmentState
+  revision: number
+  questions: Question[]
+}
+
+export interface Completion {
+  state: AssessmentState
+  revision: number
+}
+
+export interface ReviewInput {
+  decision: Exclude<Decision, 'pending'>
+  note: string
+  citedQuestionIds: string[]
+}
+
+export interface Review {
+  decision: Decision
+  note: string
+  citedQuestionIds: string[]
+  decidedAt: string | null
+}
+
+export interface SavedReview extends Review {
+  goalId: string
+}
+
+export interface Coverage {
+  questionId: string
+  factor: Factor
+  status: AnswerStatus | null
+}
+
+export interface ReportAnswer {
+  status: AnswerStatus
+  text: string
+  answeredAt: string
+}
+
+export interface ReportQuestion {
+  id: string
+  position: number
+  factor: Factor
+  prompt: string
+  lineStart: number
+  lineEnd: number
+  answer: ReportAnswer | null
+}
+
+export interface ReportGoal {
+  id: string
+  position: number
+  text: string
+  coverage: Coverage[]
+  questions: ReportQuestion[]
+  review: Review
+}
+
+export interface Report {
+  assessment: Omit<Assessment, 'createdAt' | 'goals' | 'questions' | 'answers'>
+  goals: ReportGoal[]
+}
+
+/** Sent as `X-CSRF-Token` on every write; set by `getSession`. */
+let csrfToken: string | null = null
+
 export function getHealth(): Promise<Health> {
   return request<Health>('/health')
+}
+
+export async function getSession(): Promise<Session> {
+  const session = await request<Session>('/session')
+  csrfToken = session.csrfToken
+  return session
+}
+
+export async function endSession(): Promise<void> {
+  await request<void>('/session', { method: 'DELETE' })
+  csrfToken = null
+}
+
+export function getExample(): Promise<Example> {
+  return request<Example>('/example')
+}
+
+export function createAssessment(
+  id: string,
+  input: AssessmentInput,
+): Promise<Assessment> {
+  return write<Assessment>(`/assessments/${id}`, 'PUT', input)
+}
+
+export function getAssessment(id: string): Promise<Assessment> {
+  return request<Assessment>(`/assessments/${id}`)
+}
+
+export function draftQuestions(id: string, revision: number): Promise<Drafts> {
+  return write<Drafts>(`/assessments/${id}/drafts`, 'POST', {
+    revision,
+    mode: 'offline',
+  })
+}
+
+export function approveQuestions(
+  id: string,
+  revision: number,
+  questions: DraftQuestion[],
+): Promise<InterviewStarted> {
+  return write<InterviewStarted>(`/assessments/${id}/interview`, 'PUT', {
+    revision,
+    questions,
+  })
+}
+
+export function saveAnswer(
+  id: string,
+  questionId: string,
+  input: AnswerInput,
+): Promise<Answer> {
+  return write<Answer>(`/assessments/${id}/answers/${questionId}`, 'PUT', input)
+}
+
+/** Ends the interview; questions without an answer are recorded as skipped. */
+export function completeInterview(
+  id: string,
+  revision: number,
+): Promise<Completion> {
+  return write<Completion>(`/assessments/${id}/completion`, 'PUT', {
+    revision,
+    confirmSkipped: true,
+  })
+}
+
+export function getReport(id: string): Promise<Report> {
+  return request<Report>(`/assessments/${id}/report`)
+}
+
+export function saveReview(
+  id: string,
+  goalId: string,
+  input: ReviewInput,
+): Promise<SavedReview> {
+  return write<SavedReview>(
+    `/assessments/${id}/reviews/${goalId}`,
+    'PUT',
+    input,
+  )
+}
+
+function write<T>(path: string, method: string, body: unknown): Promise<T> {
+  return request<T>(path, { method, body: JSON.stringify(body) })
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -27,6 +254,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set('Accept', 'application/json')
   if (init.body !== undefined) {
     headers.set('Content-Type', 'application/json')
+  }
+  if (init.method !== undefined && csrfToken !== null) {
+    headers.set('X-CSRF-Token', csrfToken)
   }
 
   let response: Response
@@ -38,6 +268,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     throw await toApiError(response)
+  }
+  if (response.status === 204) {
+    return undefined as T
   }
   return (await response.json()) as T
 }

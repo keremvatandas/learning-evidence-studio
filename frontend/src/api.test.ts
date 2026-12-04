@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, getHealth } from './api'
+import {
+  ApiError,
+  completeInterview,
+  createAssessment,
+  endSession,
+  getHealth,
+  getSession,
+  saveAnswer,
+  saveReview,
+} from './api'
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -68,6 +77,117 @@ describe('getHealth', () => {
     await expect(getHealth()).rejects.toMatchObject({
       status: 0,
       code: 'network_error',
+    })
+  })
+})
+
+describe('CSRF protection', () => {
+  const ID = '11111111-1111-4111-8111-111111111111'
+
+  it('sends the token from getSession on every write', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ state: 'review', revision: 3 }))
+
+    await getSession()
+    await completeInterview(ID, 2)
+
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe(`/api/assessments/${ID}/completion`)
+    expect(init?.method).toBe('PUT')
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('token-1')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      revision: 2,
+      confirmSkipped: true,
+    })
+  })
+
+  it('does not send the token on reads', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }))
+
+    await getSession()
+    await getHealth()
+
+    const [, init] = fetchMock.mock.calls[1]
+    expect(new Headers(init?.headers).has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('ends the session with DELETE and accepts the empty 204', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await getSession()
+    await expect(endSession()).resolves.toBeUndefined()
+
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/session')
+    expect(init?.method).toBe('DELETE')
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('token-1')
+  })
+})
+
+describe('write endpoints', () => {
+  const ID = '11111111-1111-4111-8111-111111111111'
+  const OTHER = '22222222-2222-4222-8222-222222222222'
+
+  function lastRequest() {
+    const [url, init] = fetchMock.mock.calls.at(-1) ?? []
+    return { url, method: init?.method, body: JSON.parse(String(init?.body)) }
+  }
+
+  it('creates an assessment under the client-chosen id', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, 201))
+    const input = {
+      title: 'T',
+      sourceFilename: 'a.py',
+      sourceText: 'x\n',
+      goals: [{ text: 'G' }],
+    }
+
+    await createAssessment(ID, input)
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}`,
+      method: 'PUT',
+      body: input,
+    })
+  })
+
+  it('saves an answer for one question', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}))
+
+    await saveAnswer(ID, OTHER, { status: 'skipped', text: '' })
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}/answers/${OTHER}`,
+      method: 'PUT',
+      body: { status: 'skipped', text: '' },
+    })
+  })
+
+  it('saves a review for one goal', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}))
+    const input = {
+      decision: 'follow_up' as const,
+      note: 'Ask again',
+      citedQuestionIds: [OTHER],
+    }
+
+    await saveReview(ID, OTHER, input)
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}/reviews/${OTHER}`,
+      method: 'PUT',
+      body: input,
     })
   })
 })
