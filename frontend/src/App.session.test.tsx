@@ -6,8 +6,10 @@ import {
   ApiError,
   approveQuestions,
   completeInterview,
+  createAssessment,
   draftQuestions,
   endSession,
+  getExample,
   getReport,
   getSession,
   saveReview,
@@ -36,6 +38,7 @@ vi.mock('./api', async (importOriginal) => ({
   draftQuestions: vi.fn(),
   approveQuestions: vi.fn(),
   completeInterview: vi.fn(),
+  createAssessment: vi.fn(),
   getReport: vi.fn(),
   saveReview: vi.fn(),
 }))
@@ -334,6 +337,47 @@ describe('App when Start over fails', () => {
 
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(screen.getByRole('alert')).toHaveTextContent('Cannot reach')
+  })
+
+  it('does not bring back a failed reset when its screen recurs', async () => {
+    freshSession()
+    vi.mocked(createAssessment)
+      .mockRejectedValueOnce(
+        new ApiError(409, 'assessment_exists', 'Already exists.'),
+      )
+      .mockResolvedValueOnce(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(endSession).mockRejectedValue(busy())
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    const create = { name: 'Review question drafts' }
+    const button = await screen.findByRole('button', create)
+    // The create conflicts and reloads in place; that load's example is held.
+    let finishLoad: () => void = () => {}
+    vi.mocked(getExample).mockReturnValue(
+      new Promise((resolve) => (finishLoad = () => resolve(example))),
+    )
+    await user.click(button)
+    await user.click(screen.getByRole('button', { name: 'Start over' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('busy')
+    await user.click(screen.getByRole('button', create))
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Review question drafts',
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // The held load lands the shell back on the empty setup screen.
+    await act(async () => finishLoad())
+
+    expect(
+      await screen.findByRole('heading', { name: 'Set up an assessment' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('drops a failed reset from the hand-back screen in the report', async () => {

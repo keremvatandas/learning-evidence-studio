@@ -223,10 +223,12 @@ export default function App() {
 
   const state = assessment?.state ?? 'setup'
   const role = ROLE[state]
-  // What the shell shows; any change hides a failed Start over, however late
-  // it arrives. Start over is offered only in a teacher state and the state is
-  // part of the key, so a student screen never shows the failure. `status`
-  // counts too: a held in-place reload can fail without a new generation.
+  // What the shell shows. A failed Start over is shown only while this equals
+  // the key from its click, and dropped for good on the first render where it
+  // does not (also when the failure arrives late): the same key can recur, and
+  // that is a later visit. Start over is offered only in a teacher state and the
+  // state is part of the key, so a student screen never shows the failure.
+  // `status` counts too: a held in-place reload can fail without a new generation.
   const screenKey = [
     generation,
     status,
@@ -235,6 +237,9 @@ export default function App() {
     handoff,
     drafts !== null,
   ].join(':')
+  if (resetFailure !== null && resetFailure.screen !== screenKey) {
+    setResetFailure(null)
+  }
 
   function renderView() {
     if (state === 'setup') {
