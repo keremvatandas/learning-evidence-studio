@@ -9,6 +9,7 @@ import {
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { FieldError } from '../../components/FieldError'
 import { useAction } from '../../useAction'
+import { useLeaveWarning } from '../../useLeaveWarning'
 import { DECISION_LABELS, FACTOR_LABELS, questionLabel } from '../../labels'
 import './DecisionForm.css'
 
@@ -39,6 +40,14 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
   const fieldError = missingDecision
     ? { field: 'decision' as const, message: 'Choose a decision.' }
     : toFieldError(error)
+
+  // A choice that differs from the saved review is lost if the page is left.
+  useLeaveWarning(
+    decision !== (review.decision === 'pending' ? null : review.decision) ||
+      note !== review.note ||
+      cited.size !== review.citedQuestionIds.length ||
+      review.citedQuestionIds.some((id) => !cited.has(id)),
+  )
 
   const errorId = (field: Field) => `${ids}-${field}-error`
   const errorFor = (field: Field) =>

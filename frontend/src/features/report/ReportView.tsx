@@ -6,13 +6,15 @@ import { ViewHeading } from '../../components/ViewHeading'
 import { goalLabel } from '../../labels'
 import { ActionHostContext } from '../../useAction'
 import { DecisionChip } from './DecisionChip'
-import { GoalCard } from './GoalCard'
+import { GoalCard, SOURCE_PANEL_ID, type Lines } from './GoalCard'
 import './ReportView.css'
 
 export function ReportView({ assessmentId }: { assessmentId: string }) {
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
+  // The lines of the evidence item the teacher last followed to the source.
+  const [shownLines, setShownLines] = useState<Lines>()
   // A decision still saving would print as its previous value.
   const { writing } = useContext(ActionHostContext)
 
@@ -79,6 +81,7 @@ export function ReportView({ assessmentId }: { assessmentId: string }) {
                   sourceFilename={report.assessment.sourceFilename}
                   goal={goal}
                   onReviewSaved={reviewSaved}
+                  onShowLines={setShownLines}
                 />
               ))}
             </div>
@@ -105,8 +108,10 @@ export function ReportView({ assessmentId }: { assessmentId: string }) {
                 </ul>
               </section>
               <SourcePanel
+                id={SOURCE_PANEL_ID}
                 filename={report.assessment.sourceFilename}
                 text={report.assessment.sourceText}
+                highlight={shownLines}
               />
             </aside>
           </div>

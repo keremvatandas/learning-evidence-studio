@@ -117,6 +117,29 @@ describe('ReportView', () => {
     expect(saved).toHaveTextContent('Cited evidence: Q1')
   })
 
+  it('highlights the lines of the evidence the teacher follows to the source', async () => {
+    const user = userEvent.setup()
+    render(<ReportView assessmentId={ASSESSMENT_ID} />)
+    const card = await screen.findByRole('article', {
+      name: 'G1 Explain how a missing reservation is handled.',
+    })
+    expect(screen.queryByText(/^Referenced/)).not.toBeInTheDocument()
+
+    const link = within(card).getByRole('link', {
+      name: 'Show lines 3–4 in the source',
+    })
+    expect(link).toHaveTextContent(/^lines 3–4$/)
+    await user.click(link)
+
+    const panel = document.getElementById(
+      link.getAttribute('href')?.replace(/^#/, '') ?? '',
+    )
+    expect(panel).toContainElement(screen.getByText('Referenced lines 3–4'))
+    expect(panel).toContainElement(
+      screen.getByRole('region', { name: 'reservation.py' }),
+    )
+  })
+
   it('prints with the secondary print button and cites P-MFA', async () => {
     const print = vi.spyOn(window, 'print').mockImplementation(() => {})
     const user = userEvent.setup()

@@ -295,3 +295,54 @@ def test_other_session_cannot_answer(app: Flask, client: FlaskClient, csrf: dict
 
     assert response.status_code == 404
     assert client.get(_url(assessment)).get_json()["answers"] == []
+
+
+def _report_answers(client: FlaskClient, assessment: dict[str, Any]) -> list[tuple[str, Any]]:
+    """Each question's answer as the report shows it; a duplicate shows twice."""
+    report = client.get(_url(assessment, "/report")).get_json()
+    return [(q["id"], q["answer"]) for g in report["goals"] for q in g["questions"]]
+
+
+def test_a_repeated_completion_conflicts_and_skips_nothing_again(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    assessment = approve_example(client, csrf)
+    q1, q2, q3 = (q["id"] for q in assessment["questions"])
+    client.put(
+        _url(assessment, f"/answers/{q1}"), json={"status": "answered", "text": "A"}, headers=csrf
+    )
+    completion = {"revision": 2, "confirmSkipped": True}
+    first = client.put(_url(assessment, "/completion"), json=completion, headers=csrf)
+    assert first.status_code == 200
+    before = _report_answers(client, assessment)
+
+    # A retry whose first answer was lost resends the same request.
+    again = client.put(_url(assessment, "/completion"), json=completion, headers=csrf)
+
+    assert (again.status_code, again.get_json()["code"]) == (409, "invalid_state")
+    after = _report_answers(client, assessment)
+    assert after == before
+    assert [(qid, answer["status"]) for qid, answer in after] == [
+        (q1, "answered"),
+        (q2, "skipped"),
+        (q3, "skipped"),
+    ]
+
+
+def test_answering_after_completion_keeps_the_stored_answer(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    assessment = approve_example(client, csrf)
+    q1 = assessment["questions"][0]["id"]
+    url = _url(assessment, f"/answers/{q1}")
+    client.put(url, json={"status": "answered", "text": "A"}, headers=csrf)
+    client.put(
+        _url(assessment, "/completion"), json={"revision": 2, "confirmSkipped": True}, headers=csrf
+    )
+    before = _report_answers(client, assessment)
+
+    late = client.put(url, json={"status": "answered", "text": "Changed"}, headers=csrf)
+
+    assert (late.status_code, late.get_json()["code"]) == (409, "invalid_state")
+    assert _report_answers(client, assessment) == before
+    assert before[0][1]["text"] == "A"

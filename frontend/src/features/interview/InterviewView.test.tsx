@@ -16,6 +16,7 @@ import {
   Q3,
   questions,
 } from '../../test/fixtures'
+import { leaveBlocked } from '../../test/leave'
 import { InterviewView } from './InterviewView'
 
 vi.mock('../../api', async (importOriginal) => ({
@@ -264,6 +265,27 @@ describe('InterviewView', () => {
 
     await screen.findByText('Question 2 of 3', { exact: false })
     expect(answerBox()).toHaveValue('Unsaved second answer')
+  })
+
+  it('asks before leaving only while an answer differs from what is saved', async () => {
+    const { user } = renderInterview()
+    expect(leaveBlocked()).toBe(false)
+
+    await user.type(answerBox(), 'A')
+    expect(leaveBlocked()).toBe(true)
+    await user.clear(answerBox())
+    expect(leaveBlocked()).toBe(false)
+
+    await user.type(answerBox(), 'First answer')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await screen.findByText('Question 2 of 3', { exact: false })
+    expect(leaveBlocked()).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    await user.type(answerBox(), '!')
+    expect(leaveBlocked()).toBe(true)
+    await user.type(answerBox(), '{Backspace}')
+    expect(leaveBlocked()).toBe(false)
   })
 
   it('ties a server error on the answer text to the answer field', async () => {

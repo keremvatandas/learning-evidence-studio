@@ -142,6 +142,22 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expectPrintedDecisions(page)
   await page.emulateMedia({ media: 'screen' })
 
+  // From the saved decision to the evidence it cites, then to its lines.
+  const g1 = goalCard(page, 'G1')
+  await g1
+    .getByRole('region', { name: 'Saved decision' })
+    .getByRole('link', { name: 'Q1', exact: true })
+    .click()
+  const q1Evidence = page.locator(':target')
+  await expect(q1Evidence).toContainText(Q1_ANSWER)
+  await expect(q1Evidence).toBeInViewport()
+  await q1Evidence
+    .getByRole('link', { name: 'Show lines 3–4 in the source' })
+    .click()
+  const source = page.locator(':target')
+  await expect(source).toContainText('Referenced lines 3–4')
+  await expect(source).toBeInViewport()
+
   // Another device (a fresh context) cannot see this report.
   const session = await page.request.get('/api/session')
   const { assessment } = (await session.json()) as {

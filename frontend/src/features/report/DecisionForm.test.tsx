@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, saveReview } from '../../api'
 import { ASSESSMENT_ID, G1, G2, makeReport, Q1, Q3 } from '../../test/fixtures'
+import { leaveBlocked } from '../../test/leave'
 import { DecisionForm } from './DecisionForm'
 
 vi.mock('../../api', async (importOriginal) => ({
@@ -111,6 +112,45 @@ describe('DecisionForm', () => {
       await edit()
       expect(screen.getByRole('status')).toBeEmptyDOMElement()
     }
+  })
+
+  it('asks before leaving only while the form differs from the saved review', async () => {
+    const saved = {
+      goalId: G2,
+      decision: 'sufficient' as const,
+      note: 'Ask which failure the test simulates.',
+      citedQuestionIds: [Q3],
+      decidedAt: '2026-12-04T10:00:00Z',
+    }
+    vi.mocked(saveReview).mockResolvedValue(saved)
+    const user = userEvent.setup()
+    const form = (goal = g2) => (
+      <DecisionForm
+        assessmentId={ASSESSMENT_ID}
+        goal={goal}
+        onSaved={vi.fn()}
+      />
+    )
+    const { rerender } = render(form())
+    expect(leaveBlocked()).toBe(false)
+
+    const note = screen.getByRole('textbox', { name: 'Teacher note' })
+    await user.type(note, '!')
+    expect(leaveBlocked()).toBe(true)
+    await user.type(note, '{Backspace}')
+    expect(leaveBlocked()).toBe(false)
+    await user.click(screen.getByRole('checkbox', { name: /Q2/ }))
+    expect(leaveBlocked()).toBe(true)
+    await user.click(screen.getByRole('checkbox', { name: /Q2/ }))
+    expect(leaveBlocked()).toBe(false)
+
+    await user.click(screen.getByRole('radio', { name: 'Sufficient evidence' }))
+    expect(leaveBlocked()).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Save decision' }))
+    await screen.findByText('Decision saved.')
+    // The report passes the saved review back down.
+    rerender(form({ ...g2, review: saved }))
+    expect(leaveBlocked()).toBe(false)
   })
 
   it('asks for a decision before saving', async () => {

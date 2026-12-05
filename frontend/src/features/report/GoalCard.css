@@ -71,6 +71,13 @@
   border-top: 1px solid var(--color-border);
 }
 
+/* The item a cited label led to: an outline, so not by colour alone. Beats
+   the base rule that drops the outline of script-focusable elements. */
+.evidence-list .evidence:target {
+  outline: 3px solid var(--color-primary);
+  outline-offset: var(--space-1);
+}
+
 .evidence .eyebrow {
   margin-bottom: var(--space-1);
   color: var(--color-primary);

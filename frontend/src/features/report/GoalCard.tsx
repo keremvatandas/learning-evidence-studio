@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { Fragment, useId } from 'react'
 import type { ReportGoal, ReportQuestion, SavedReview } from '../../api'
 import {
   FACTOR_LABELS,
@@ -11,11 +11,26 @@ import { DecisionChip } from './DecisionChip'
 import { DecisionForm } from './DecisionForm'
 import './GoalCard.css'
 
+/** The report's source panel, which an evidence item's line reference opens. */
+export const SOURCE_PANEL_ID = 'report-source'
+
+export interface Lines {
+  start: number
+  end: number
+}
+
 interface Props {
   assessmentId: string
   sourceFilename: string
   goal: ReportGoal
   onReviewSaved: (review: SavedReview) => void
+  /** The teacher followed an evidence item to its lines in the source. */
+  onShowLines: (lines: Lines) => void
+}
+
+/** Question ids are unique in the report, so the anchor is too. */
+function evidenceId(questionId: string): string {
+  return `evidence-${questionId}`
 }
 
 /** One learning goal: its evidence, the saved decision and the decision form. */
@@ -24,6 +39,7 @@ export function GoalCard({
   sourceFilename,
   goal,
   onReviewSaved,
+  onShowLines,
 }: Props) {
   const ids = useId()
   const { review } = goal
@@ -57,9 +73,14 @@ export function GoalCard({
         {review.citedQuestionIds.length > 0 && (
           <p className="goal-card__cited">
             Cited evidence:{' '}
-            {review.citedQuestionIds
-              .map((id) => questionLabel(position.get(id) ?? 0))
-              .join(', ')}
+            {review.citedQuestionIds.map((id, index) => (
+              <Fragment key={id}>
+                {index > 0 && ', '}
+                <a href={`#${evidenceId(id)}`}>
+                  {questionLabel(position.get(id) ?? 0)}
+                </a>
+              </Fragment>
+            ))}
           </p>
         )}
         {review.note && (
@@ -88,6 +109,7 @@ export function GoalCard({
             key={question.id}
             question={question}
             sourceFilename={sourceFilename}
+            onShowLines={onShowLines}
           />
         ))}
       </ol>
@@ -104,20 +126,30 @@ export function GoalCard({
 function Evidence({
   question,
   sourceFilename,
+  onShowLines,
 }: {
   question: ReportQuestion
   sourceFilename: string
+  onShowLines: (lines: Lines) => void
 }) {
-  const { answer } = question
+  const { answer, lineStart: start, lineEnd: end } = question
+  const lines = formatLines(start, end)
   return (
-    <li className="evidence">
+    // Focusable so a cited label's link lands here for keyboard users too.
+    <li id={evidenceId(question.id)} tabIndex={-1} className="evidence">
       <p className="eyebrow">
         {questionLabel(question.position)} · {FACTOR_LABELS[question.factor]}
       </p>
       <p className="evidence__prompt">{question.prompt}</p>
       <p className="meta evidence__source">
         Source: {sourceFilename},{' '}
-        {formatLines(question.lineStart, question.lineEnd)}
+        <a
+          href={`#${SOURCE_PANEL_ID}`}
+          aria-label={`Show ${lines} in the source`}
+          onClick={() => onShowLines({ start, end })}
+        >
+          {lines}
+        </a>
       </p>
       {answer?.status === 'answered' && (
         <>

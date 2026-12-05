@@ -7,6 +7,7 @@ import {
 } from '../../api'
 import { SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
+import { useLeaveWarning } from '../../useLeaveWarning'
 import { FinishConfirm } from './FinishConfirm'
 import { QuestionStep } from './QuestionStep'
 import './InterviewView.css'
@@ -57,6 +58,10 @@ export function InterviewView({ assessment, onCompleted }: Props) {
   const answered = questions.filter(
     (q) => answers.get(q.id)?.status === 'answered',
   ).length
+  // Typed text that differs from the saved answer is lost if the page is left.
+  useLeaveWarning(
+    [...drafts].some(([id, text]) => text !== (answers.get(id)?.text ?? '')),
+  )
 
   return (
     <>

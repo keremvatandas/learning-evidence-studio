@@ -7,16 +7,18 @@ interface Props {
   text: string
   /** Lines to highlight, 1-based and inclusive. */
   highlight?: { start: number; end: number }
+  /** Lets a link elsewhere on the page point at the panel. */
+  id?: string
 }
 
 /** Numbered source lines; long lines scroll inside the panel. */
-export function SourcePanel({ filename, text, highlight }: Props) {
+export function SourcePanel({ filename, text, highlight, id }: Props) {
   const headingId = useId()
   const isReferenced = (line: number) =>
     highlight !== undefined && line >= highlight.start && line <= highlight.end
 
   return (
-    <div className="source-panel">
+    <div id={id} className="source-panel">
       <h2 id={headingId} className="source-panel__filename">
         {filename}
       </h2>

@@ -84,8 +84,10 @@ export default function App() {
   } | null>(null)
   // The teacher went back from the questions to the setup; they are kept.
   const [editingSetup, setEditingSetup] = useState(false)
-  // Transient: a handoff shows only right after its transition, never on reload.
-  const [handoff, setHandoff] = useState(false)
+  // The state the person at the device has entered. A handoff shows while the
+  // server's state differs, however the page got there (a transition, or an
+  // in-place reload after a conflict); a fresh load enters what it finds.
+  const [entered, setEntered] = useState<AssessmentState | null>(null)
   // Announced after a conflict made the app reload what the server holds.
   const [notice, setNotice] = useState('')
   // State-changing actions in flight; Start over waits for them.
@@ -119,7 +121,8 @@ export default function App() {
         if (!applies()) return
         setAssessment(start.assessment)
         setExample(start.example)
-        setHandoff(false)
+        // Only a load with nothing entered yet; refresh() keeps what was.
+        setEntered((current) => current ?? start.assessment?.state ?? 'setup')
         setError(null) // an earlier load may have failed
         setStatus('ready')
       },
@@ -174,7 +177,7 @@ export default function App() {
     setExample(null)
     setProposal(null)
     setEditingSetup(false)
-    setHandoff(false)
+    setEntered(null)
     setAttempt((count) => count + 1)
   }
 
@@ -271,17 +274,17 @@ export default function App() {
   function startInterview(started: InterviewStarted) {
     setNotice('')
     setAssessment((current) => current && { ...current, ...started })
-    setHandoff(true)
   }
 
   function finishInterview(completion: Completion) {
     setNotice('')
     setAssessment((current) => current && { ...current, ...completion })
-    setHandoff(true)
   }
 
   const state = assessment?.state ?? 'setup'
   const role = ROLE[state]
+  // The device changes hands before the interview and before the review.
+  const handoff = state !== 'setup' && state !== entered
   // Drafts apply only to the assessment and revision they were made for; any
   // other assessment, or a newer revision of it, needs new ones.
   const drafts =
@@ -300,7 +303,8 @@ export default function App() {
   // is derived from what the shell shows, so no change of screen is missed;
   // `visit` counts its changes and never repeats, so a screen that comes back
   // (Back to setup, then the questions again) is a new visit. Start over is
-  // offered only in teacher states, so no student screen shows the failure.
+  // offered only on the teacher's own screens, so no student screen shows
+  // the failure.
   // The count is adjusted during render, not in an effect: an effect would
   // let one painted frame show the previous visit's alert.
   const screenKey = [
@@ -352,7 +356,7 @@ export default function App() {
         <HandoffView
           heading="Hand the device to the student"
           action="Start interview"
-          onContinue={() => setHandoff(false)}
+          onContinue={() => setEntered(state)}
         >
           The questions are approved. Pass the device to the student, who starts
           the interview.
@@ -368,7 +372,7 @@ export default function App() {
       <HandoffView
         heading="Hand the device back to your teacher"
         action="Open teacher review"
-        onContinue={() => setHandoff(false)}
+        onContinue={() => setEntered(state)}
       >
         Thank you. Your answers are saved. Pass the device back to your teacher.
       </HandoffView>
@@ -382,7 +386,8 @@ export default function App() {
       <header className="app-header">
         <div className="app-header__inner">
           <p className="app-name">Learning Evidence Studio</p>
-          {status === 'ready' && role === 'Teacher' && (
+          {/* Not on a handoff: the student still holds the device there. */}
+          {status === 'ready' && role === 'Teacher' && !handoff && (
             <button
               type="button"
               className="button button--secondary"

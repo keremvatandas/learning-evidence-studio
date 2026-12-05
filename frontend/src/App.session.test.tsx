@@ -326,7 +326,9 @@ describe('App when Start over fails', () => {
     await act(async () => finishLoad())
 
     expect(
-      await screen.findByRole('heading', { name: 'Assessment interview' }),
+      await screen.findByRole('heading', {
+        name: 'Hand the device to the student',
+      }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(
@@ -404,7 +406,7 @@ describe('App when Start over fails', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('drops a failed reset from the hand-back screen in the report', async () => {
+  it('offers no Start over on the hand-back screen, only in the report', async () => {
     const answered = (questionId: string): Answer => ({
       questionId,
       status: 'answered',
@@ -424,23 +426,24 @@ describe('App when Start over fails', () => {
       revision: 3,
     })
     vi.mocked(getReport).mockResolvedValue(makeReport())
-    vi.mocked(endSession).mockRejectedValue(busy())
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)
     await user.click(
       await screen.findByRole('button', { name: 'Finish interview' }),
     )
-    await user.click(await screen.findByRole('button', { name: 'Start over' }))
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
 
-    await user.click(
-      screen.getByRole('button', { name: 'Open teacher review' }),
-    )
+    // The student still holds the device here.
+    const open = await screen.findByRole('button', {
+      name: 'Open teacher review',
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Start over' }),
+    ).not.toBeInTheDocument()
 
+    await user.click(open)
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
   })
 })

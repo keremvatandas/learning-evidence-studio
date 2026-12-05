@@ -329,10 +329,11 @@ describe('App', () => {
       screen.getByRole('button', { name: 'Approve and start interview' }),
     )
 
+    // The device is still with the teacher, so it asks to hand it over first.
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Assessment interview',
+        name: 'Hand the device to the student',
       }),
     ).toBeInTheDocument()
     expect(screen.getByText('Student')).toBeInTheDocument()
@@ -359,8 +360,12 @@ describe('App', () => {
     sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
     await user.click(screen.getByRole('button', { name: 'Save and continue' }))
 
+    // The device is still with the student, so it asks to hand it back first.
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device back to your teacher',
+      }),
     ).toBeInTheDocument()
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
