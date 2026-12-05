@@ -43,6 +43,8 @@ const CONFLICT_CODES = new Set([
 ])
 const CONFLICT_NOTICE =
   'The assessment changed elsewhere, so this page now shows its current state.'
+const SESSION_RESET_NOTICE =
+  'This session was reset elsewhere, so this page now shows the current one.'
 
 interface Start {
   assessment: Assessment | null
@@ -139,10 +141,29 @@ export default function App() {
   }
 
   /**
+   * A CSRF rejection means another tab reset the session: nothing of the old
+   * one may survive, so reload everything (which also fetches the new token).
+   * Nothing is resent.
+   */
+  function handleSessionReset(caught: unknown): boolean {
+    if (
+      !(caught instanceof ApiError) ||
+      caught.status !== 403 ||
+      caught.code !== 'csrf_failed'
+    ) {
+      return false
+    }
+    reload()
+    setNotice(SESSION_RESET_NOTICE) // after reload(), which clears the notice
+    return true
+  }
+
+  /**
    * A conflict is resolved by reading the server's state again, in place:
    * views that still apply keep their unsaved input, and nothing is resent.
    */
   function handleConflict(caught: unknown): boolean {
+    if (handleSessionReset(caught)) return true
     if (
       !(caught instanceof ApiError) ||
       caught.status !== 409 ||
@@ -164,7 +185,7 @@ export default function App() {
       await endSession()
       reload()
     } catch (caught) {
-      setError(caught)
+      if (!handleSessionReset(caught)) setError(caught)
     } finally {
       resettingRef.current = false
       setResetting(false)
