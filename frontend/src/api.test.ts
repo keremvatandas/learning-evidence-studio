@@ -27,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   fetchMock.mockReset()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('getHealth', () => {
@@ -117,6 +118,56 @@ describe('CSRF protection', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(created).toBe(1)
     expect(first.csrfToken).toBe(second.csrfToken)
+  })
+
+  it('gives up on a hanging session load so other tabs can load theirs', async () => {
+    const timeout = new AbortController()
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(timeout.signal)
+    vi.resetModules()
+    const secondTab = await import('./api')
+    fetchMock
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_, reject) =>
+            init?.signal?.addEventListener('abort', () =>
+              reject(init.signal?.reason),
+            ),
+          ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 't2', assessment: null }),
+      )
+
+    const first = getSession()
+    const second = secondTab.getSession()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    expect(timeoutSpy).toHaveBeenCalledWith(15_000)
+    timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+
+    await expect(first).rejects.toMatchObject({ code: 'network_error' })
+    await expect(second).resolves.toMatchObject({ csrfToken: 't2' })
+  })
+
+  it('maps a session load that times out while reading the body', async () => {
+    const timeout = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+    const body = new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{"csrfToken":'))
+        timeout.signal.addEventListener('abort', () =>
+          stream.error(timeout.signal.reason),
+        )
+      },
+    })
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }))
+
+    const loading = getSession()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+
+    await expect(loading).rejects.toMatchObject({ code: 'network_error' })
   })
 
   it('explains how to open a session when Web Locks are unavailable', async () => {

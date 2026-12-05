@@ -172,6 +172,9 @@ export function getHealth(): Promise<Health> {
  */
 let pendingSession: Promise<Session> | null = null
 
+/** The session load holds a lock every tab waits on, so it may not hang. */
+const SESSION_TIMEOUT_MS = 15_000
+
 async function loadSession(): Promise<Session> {
   if (!navigator.locks) {
     throw new ApiError(
@@ -183,7 +186,10 @@ async function loadSession(): Promise<Session> {
   // Tabs share cookies. Wait for the previous GET to apply Set-Cookie before
   // dispatching another one, including on the first visit and after a reset.
   return navigator.locks.request('learning-evidence-studio:session', () =>
-    request<Session>('/session', { cache: 'no-store' }),
+    request<Session>('/session', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
+    }),
   )
 }
 
@@ -286,11 +292,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('X-CSRF-Token', csrfToken)
   }
 
+  const unreachable = () =>
+    new ApiError(0, 'network_error', 'Cannot reach the server.')
   let response: Response
   try {
     response = await fetch(`/api${path}`, { ...init, headers })
   } catch {
-    throw new ApiError(0, 'network_error', 'Cannot reach the server.')
+    throw unreachable()
   }
 
   if (!response.ok) {
@@ -299,7 +307,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) {
     return undefined as T
   }
-  return (await response.json()) as T
+  try {
+    return (await response.json()) as T
+  } catch (caught) {
+    if (init.signal?.aborted) throw unreachable() // timed out mid-body
+    throw caught
+  }
 }
 
 interface ErrorBody {
