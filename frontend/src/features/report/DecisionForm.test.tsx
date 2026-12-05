@@ -70,6 +70,49 @@ describe('DecisionForm', () => {
     )
   })
 
+  it('locks the decision, note and citations while saving', async () => {
+    vi.mocked(saveReview).mockReturnValue(new Promise(() => {}))
+    const { user } = renderForm(g2)
+
+    await user.click(screen.getByRole('button', { name: 'Save decision' }))
+
+    for (const name of ['Sufficient evidence', 'Follow-up needed']) {
+      expect(screen.getByRole('radio', { name })).toBeDisabled()
+    }
+    for (const checkbox of screen.getAllByRole('checkbox')) {
+      expect(checkbox).toBeDisabled()
+    }
+    const note = screen.getByRole('textbox', { name: 'Teacher note' })
+    expect(note).toHaveAttribute('readonly')
+    await user.type(note, ' More.')
+    expect(note).toHaveValue('Ask which failure the test simulates.')
+  })
+
+  it('clears "Decision saved." on the next edit of any control', async () => {
+    vi.mocked(saveReview).mockImplementation((_assessmentId, goalId, input) =>
+      Promise.resolve({ goalId, ...input, decidedAt: '2026-12-04T10:00:00Z' }),
+    )
+    const { user } = renderForm(g2)
+    const save = () =>
+      user.click(screen.getByRole('button', { name: 'Save decision' }))
+    const edits = [
+      () =>
+        user.click(screen.getByRole('radio', { name: 'Sufficient evidence' })),
+      () =>
+        user.type(screen.getByRole('textbox', { name: 'Teacher note' }), '!'),
+      () => user.click(screen.getByRole('checkbox', { name: /Q2/ })),
+    ]
+
+    for (const edit of edits) {
+      await save()
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Decision saved.',
+      )
+      await edit()
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    }
+  })
+
   it('asks for a decision before saving', async () => {
     const { user } = renderForm()
 

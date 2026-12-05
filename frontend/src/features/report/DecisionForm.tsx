@@ -45,7 +45,13 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
   const describedBy = (field: Field) =>
     errorFor(field) ? errorId(field) : undefined
 
+  // A later edit is not saved yet, so "Decision saved." no longer applies.
+  function edited() {
+    setStatus('')
+  }
+
   function toggle(questionId: string) {
+    edited()
     setCited((current) => {
       const next = new Set(current)
       if (!next.delete(questionId)) next.add(questionId)
@@ -78,6 +84,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
       <fieldset
         className="decision-form__group"
         role="radiogroup"
+        disabled={saving}
         aria-describedby={describedBy('decision')}
       >
         <legend className="field-label">Decision</legend>
@@ -88,7 +95,10 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
               name={`${ids}-decision`}
               value={choice}
               checked={decision === choice}
-              onChange={() => setDecision(choice)}
+              onChange={() => {
+                edited()
+                setDecision(choice)
+              }}
             />
             {DECISION_LABELS[choice]}
           </label>
@@ -105,14 +115,20 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
         rows={3}
         maxLength={1000}
         value={note}
+        // Not disabled: focus and context stay while the save runs.
+        readOnly={saving}
         aria-invalid={errorFor('note') !== null}
         aria-describedby={describedBy('note')}
-        onChange={(event) => setNote(event.target.value)}
+        onChange={(event) => {
+          edited()
+          setNote(event.target.value)
+        }}
       />
       <FieldError id={errorId('note')} message={errorFor('note')} />
 
       <fieldset
         className="decision-form__group"
+        disabled={saving}
         aria-describedby={describedBy('citedQuestionIds')}
       >
         <legend className="field-label">Cite answers as evidence</legend>
