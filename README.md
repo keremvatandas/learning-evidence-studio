@@ -27,7 +27,7 @@ The app runs on one device that changes hands twice.
 Between the steps a handoff screen asks for the device to be passed on before
 the next person's screen opens. It is a reminder, not access control: the
 session is supervised. The browser remembers which step was last opened, so
-reloading a handoff screen normally shows it again. It does not once another
+reloading a handoff screen normally shows it again. It does not hold once another
 tab of the same browser has moved on, when the browser's storage is cleared or
 unavailable, or in another browser.
 
