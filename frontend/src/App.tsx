@@ -159,6 +159,7 @@ export default function App() {
     } else {
       // In place: views that still apply keep their unsaved input.
       newGeneration()
+      setError(null) // a failed Start over may no longer apply
       setNotice(CONFLICT_NOTICE)
       setAttempt((count) => count + 1)
     }
@@ -193,12 +194,14 @@ export default function App() {
 
   function showDrafts(created: Assessment, proposed: DraftQuestion[]) {
     setNotice('')
+    setError(null)
     setAssessment(created)
     setDrafts(proposed)
   }
 
   function startInterview(started: InterviewStarted) {
     setNotice('')
+    setError(null)
     setAssessment((current) => current && { ...current, ...started })
     setDrafts(null)
     setHandoff(true)
@@ -206,6 +209,7 @@ export default function App() {
 
   function finishInterview(completion: Completion) {
     setNotice('')
+    setError(null)
     setAssessment((current) => current && { ...current, ...completion })
     setHandoff(true)
   }
@@ -295,7 +299,8 @@ export default function App() {
           {error !== null && (
             <ErrorAlert
               error={error}
-              onRetry={status === 'error' ? reload : startOver}
+              // Retrying Start over deletes data, so it asks again.
+              onRetry={status === 'error' ? reload : confirmStartOver}
             />
           )}
           {status === 'ready' && (

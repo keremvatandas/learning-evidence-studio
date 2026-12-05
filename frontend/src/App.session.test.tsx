@@ -130,3 +130,64 @@ describe('App after the session was reset elsewhere', () => {
     expect(screen.getByText(SESSION_RESET_NOTICE)).toBeInTheDocument()
   })
 })
+
+describe('App when Start over fails', () => {
+  const busy = () => new ApiError(503, 'busy', 'The database is busy.')
+
+  it('asks again before retrying the delete', async () => {
+    freshSession()
+    vi.mocked(endSession).mockRejectedValueOnce(busy()).mockResolvedValue()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Start over' }))
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+
+    confirm.mockReturnValue(false)
+    await user.click(retry)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(endSession).toHaveBeenCalledOnce()
+
+    confirm.mockReturnValue(true)
+    await user.click(retry)
+    expect(confirm).toHaveBeenCalledTimes(3)
+    expect(endSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the failed reset once the teacher carries on', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockResolvedValue({
+      state: 'interview',
+      revision: 2,
+      questions,
+    })
+    vi.mocked(endSession).mockRejectedValue(busy())
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Start over' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Approve and start interview' }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Start interview' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'Assessment interview' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Try again' }),
+    ).not.toBeInTheDocument()
+  })
+})
