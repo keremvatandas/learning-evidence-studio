@@ -99,6 +99,7 @@ export default function App() {
         // Question drafts still apply while the assessment is in setup.
         if (start.assessment?.state !== 'setup') setDrafts(null)
         setHandoff(false)
+        setError(null) // an earlier load may have failed
         setStatus('ready')
       },
       (caught: unknown) => {
