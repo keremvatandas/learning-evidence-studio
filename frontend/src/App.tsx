@@ -261,10 +261,13 @@ export default function App() {
   // What the shell shows. A failed Start over is shown only while this equals
   // the key from its click. Start over is offered only in a teacher state and
   // the state is part of the key, so a student screen never shows the failure.
-  // `status` counts too: a held in-place reload can fail without a new generation.
-  // Within one generation the key only moves forward (an older load is dropped
-  // after any transition), so it does not recur; dropping the failure for good
-  // once the key differs is a guard on its destructive retry all the same.
+  // Two parts are guards on that destructive retry that no current ordering
+  // reaches; keep them anyway:
+  // - `status` in the key: a load could only fail under a recorded failure if
+  //   Start over could be clicked while that load ran, and it is disabled then.
+  // - dropping the failure for good below: the key does not recur within one
+  //   generation (transitions only move forward and an older load is dropped
+  //   after any of them), so hiding alone would already do.
   const screenKey = [
     generation,
     status,
