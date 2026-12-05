@@ -49,8 +49,14 @@ def load_session(conn: Connection, token: str | None) -> Session | None:
 
 
 def delete_session(conn: Connection, session_id: str) -> None:
-    """Delete a session; foreign keys cascade to everything it owns."""
-    conn.execute(delete(session_table).where(session_table.c.id == session_id))
+    """Delete a session; foreign keys cascade to everything it owns.
+
+    Raise `csrf_failed` if it was already gone: a late duplicate must not expire the
+    cookie of the session that replaced it.
+    """
+    result = conn.execute(delete(session_table).where(session_table.c.id == session_id))
+    if result.rowcount == 0:
+        raise csrf_failed()
 
 
 def csrf_failed() -> ApiError:

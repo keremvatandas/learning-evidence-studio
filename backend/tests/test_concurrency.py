@@ -271,6 +271,27 @@ def test_create_after_its_session_is_reset_is_a_csrf_failure(
         assert conn.execute(select(func.count()).select_from(assessment)).scalar_one() == 0
 
 
+def test_second_start_over_does_not_expire_the_next_session_cookie(
+    client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two tabs start over together; the first has already deleted the session."""
+    real_session_id = routes._session_id
+
+    def first_tab_wins() -> str:
+        session_id = real_session_id()
+        with write_transaction() as conn:
+            delete_session(conn, session_id)
+        return session_id
+
+    monkeypatch.setattr(routes, "_session_id", first_tab_wins)
+
+    response = client.delete("/api/session", headers=csrf)
+
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "csrf_failed"
+    assert "Set-Cookie" not in response.headers
+
+
 @pytest.mark.parametrize(
     ("same_id", "status", "code"), [(True, 200, None), (False, 409, "assessment_exists")]
 )

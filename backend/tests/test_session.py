@@ -3,13 +3,18 @@
 import hashlib
 from pathlib import Path
 
+import pytest
 from flask import Flask
 from flask.testing import FlaskClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from studio.app import create_app
-from studio.db import read_transaction
+from studio.db import read_transaction, write_transaction
+from studio.errors import ApiError
+from studio.session import delete_session
+from studio.tables import assessment
 from studio.tables import session as session_table
+from tests.conftest import create_example
 
 
 def _session_rows(app: Flask) -> list[tuple[str, str]]:
@@ -100,3 +105,24 @@ def test_delete_session_removes_it_and_expires_the_cookie(
     fresh = client.get("/api/session").get_json()
     assert fresh["csrfToken"] != csrf["X-CSRF-Token"]
     assert fresh["assessment"] is None
+
+
+def test_delete_session_cascades_to_what_it_owns(
+    app: Flask, client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    create_example(client, csrf)
+    [(session_id, _csrf_token)] = _session_rows(app)
+
+    with app.app_context(), write_transaction() as conn:
+        delete_session(conn, session_id)
+
+    assert _session_rows(app) == []
+    with app.app_context(), read_transaction() as conn:
+        assert conn.execute(select(func.count()).select_from(assessment)).scalar_one() == 0
+
+
+def test_deleting_a_session_that_is_gone_is_a_csrf_failure(app: Flask) -> None:
+    with app.app_context(), write_transaction() as conn, pytest.raises(ApiError) as caught:
+        delete_session(conn, "already-deleted")
+
+    assert (caught.value.status, caught.value.code) == (403, "csrf_failed")
