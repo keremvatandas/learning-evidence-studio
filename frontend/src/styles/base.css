@@ -17,7 +17,9 @@ body {
   outline-offset: 2px;
 }
 
-/* Headings focused by script to start a new view are not controls. */
+/* Elements focusable only by script (a new view's heading, say) are not
+   controls, so they show no ring; a view that must show where focus went
+   overrides this with a more specific rule. */
 [tabindex='-1']:focus {
   outline: none;
 }

@@ -140,6 +140,7 @@ def test_other_session_cannot_edit(app: Flask, client: FlaskClient, csrf: dict[s
         ({"title": ""}, "title", "Enter some text."),
         ({"sourceFilename": "x" * 121}, "sourceFilename", "Use at most 120 characters."),
         ({"sourceText": ""}, "sourceText", "Enter some text."),
+        ({"sourceText": " \n\t "}, "sourceText", "Enter some text, not only spaces."),
         (
             {"sourceText": "x" * (32 * 1024 + 1)},
             "sourceText",

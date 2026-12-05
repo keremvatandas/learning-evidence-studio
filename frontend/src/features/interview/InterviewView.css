@@ -6,6 +6,18 @@
   margin-left: auto;
 }
 
+/* In one column the code comes first, so the student reads it before the
+   question, as the hint asks. Only the order on screen differs from the DOM:
+   the one focusable thing in that column is the scrollable source region,
+   so the Tab key still reaches the answer and its buttons before the code.
+   The query is the exact complement of the two-column rule in base.css;
+   max-width: 759px would leave fractional widths below 760px out. */
+@media not all and (min-width: 760px) {
+  .interview-source {
+    order: -1;
+  }
+}
+
 .interview-hint {
   margin: var(--space-3) 0 0;
   color: var(--color-text-muted);

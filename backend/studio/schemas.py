@@ -43,7 +43,9 @@ GoalText = Annotated[
 ]
 Prompt = Annotated[str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank)]
 LineNumber = Annotated[int, Field(ge=1)]
-SourceText = Annotated[str, Field(min_length=1), AfterValidator(_fits_source_limit)]
+SourceText = Annotated[
+    str, Field(min_length=1), AfterValidator(_fits_source_limit), AfterValidator(_not_blank)
+]
 
 
 class ApiModel(BaseModel):

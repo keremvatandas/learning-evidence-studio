@@ -98,7 +98,7 @@ export function InterviewView({ assessment, onCompleted }: Props) {
             onPrevious={() => goTo(questions.length - 1)}
           />
         )}
-        <div>
+        <div className="interview-source">
           <SourcePanel
             filename={assessment.sourceFilename}
             text={assessment.sourceText}

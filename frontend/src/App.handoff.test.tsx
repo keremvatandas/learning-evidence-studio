@@ -164,6 +164,36 @@ describe('App when an in-place reload lands in the other role’s state', () => 
   })
 })
 
+describe('App when an in-place reload jumps over the interview', () => {
+  it('asks to hand the device back, with the teacher still holding it', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockRejectedValue(invalidState())
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Set up an assessment',
+    })
+
+    // Meanwhile another tab ran the whole interview.
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    await user.click(
+      screen.getByRole('button', { name: 'Review question drafts' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device back to your teacher',
+      }),
+    ).toBeInTheDocument()
+    // Whoever entered the setup holds the device: the teacher.
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    expect(getReport).not.toHaveBeenCalled()
+  })
+})
+
 describe('App after a reload of the page', () => {
   it('keeps the hand-back screen until the teacher opens the review', async () => {
     sessionIn(

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ApiError,
@@ -33,6 +33,14 @@ const FIELD_LABELS: Record<SetupField, string> = {
   sourceFilename: 'File name',
   sourceText: 'Source text',
   goals: 'Learning goals',
+}
+// Neutral on purpose: after lost creates the saved value may be this form's
+// own earlier attempt, not a change made in another tab or window.
+const CONFLICT_HEADINGS: Record<SetupField, string> = {
+  title: 'A different title is saved.',
+  sourceFilename: 'A different file name is saved.',
+  sourceText: 'A different source text is saved.',
+  goals: 'Different learning goals are saved.',
 }
 const LIST = new Intl.ListFormat('en', { type: 'conjunction' })
 
@@ -82,6 +90,11 @@ export function SetupView({
   // teacher chooses which version to keep.
   const [conflicts, setConflicts] = useState<Partial<AssessmentInput>>({})
   const conflicted = SETUP_FIELDS.filter((field) => field in conflicts)
+  // Counts merges that left a choice; each one moves focus to the first
+  // notice. A merge can disable the submit button that had focus, and the
+  // notice may open off screen.
+  const [conflictMerges, setConflictMerges] = useState(0)
+  const firstNoticeRef = useRef<HTMLDivElement>(null)
   // Adjusted during render, not in an effect, so no frame shows a form that
   // would save over the newer setup. An older one (a load that raced a save
   // of this form) changes nothing.
@@ -110,7 +123,15 @@ export function SetupView({
     setForm(merge.merged)
     // Replaced, not added to: an open choice must offer what is stored now.
     setConflicts(merge.conflicts)
+    if (Object.keys(merge.conflicts).length > 0) {
+      setConflictMerges((count) => count + 1)
+    }
   }
+
+  // In the commit, as ViewHeading does; focusing also scrolls it into view.
+  useLayoutEffect(() => {
+    if (conflictMerges > 0) firstNoticeRef.current?.focus()
+  }, [conflictMerges])
   const { run, pending: busy, error, clearError } = useAction()
   const fields = useFieldErrors(
     error,
@@ -214,15 +235,21 @@ export function SetupView({
     )
   }
 
-  /** The choice offered under a field that was also changed elsewhere. */
+  /** The choice offered under a field whose saved value differs from the form's. */
   function conflictNotice(field: SetupField) {
     const saved = conflicts[field]
     if (saved === undefined) return null
     const headingId = fields.id(`${field}-conflict`)
     return (
-      <div role="group" aria-labelledby={headingId} className="setup-conflict">
+      <div
+        ref={field === conflicted[0] ? firstNoticeRef : undefined}
+        role="group"
+        aria-labelledby={headingId}
+        tabIndex={-1}
+        className="setup-conflict"
+      >
         <p id={headingId} className="setup-conflict__title">
-          {changed([field])} also changed in another tab or window.
+          {CONFLICT_HEADINGS[field]}
         </p>
         <p className="meta">The saved version:</p>
         <pre
@@ -408,7 +435,7 @@ export function SetupView({
             {busy
               ? step
               : conflicted.length > 0
-                ? `${changed(conflicted)} also changed elsewhere. Choose which version to keep.`
+                ? `Choose which version to keep: ${LIST.format(conflicted.map((field) => FIELD_LABELS[field]))}.`
                 : ''}
           </p>
         </div>
@@ -420,11 +447,4 @@ export function SetupView({
       </form>
     </>
   )
-}
-
-/** "Title was" or "Title and Source text were". */
-function changed(fields: SetupField[]): string {
-  const plural = fields.length > 1 || fields[0] === 'goals'
-  const labels = fields.map((field) => FIELD_LABELS[field])
-  return `${LIST.format(labels)} ${plural ? 'were' : 'was'}`
 }

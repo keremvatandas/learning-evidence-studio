@@ -50,6 +50,14 @@
   border-radius: var(--radius);
 }
 
+/* Focus moves here after a merge, often from a button just disabled: the
+   ring shows where it went. Beats the base rule that drops the outline of
+   script-focusable elements. */
+.setup-conflict[tabindex]:focus {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 .setup-conflict__title {
   margin: 0 0 var(--space-2);
   font-weight: 600;
