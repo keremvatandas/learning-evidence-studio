@@ -86,12 +86,18 @@ export default function App() {
   // Bumped whenever the app reloads; responses from before are ignored.
   const [generation, setGeneration] = useState(0)
   const generationRef = useRef(0)
+  // Counts view transitions (see transition()).
+  const transitionsRef = useRef(0)
 
   useEffect(() => {
     let active = true
+    // An in-place reload leaves the views usable. A transition applied before
+    // it settles is newer than its result, so the result is dropped.
+    const transitions = transitionsRef.current
+    const applies = () => active && transitions === transitionsRef.current
     loadStart().then(
       (start) => {
-        if (!active) return
+        if (!applies()) return
         setAssessment(start.assessment)
         setExample(start.example)
         // Question drafts still apply while the assessment is in setup.
@@ -101,7 +107,7 @@ export default function App() {
         setStatus('ready')
       },
       (caught: unknown) => {
-        if (!active) return
+        if (!applies()) return
         setError(caught)
         setStatus('error')
       },
@@ -116,11 +122,17 @@ export default function App() {
     setGeneration(generationRef.current)
   }
 
-  /** Wrap a view callback so it does nothing once the app has reloaded. */
-  function current<A extends unknown[]>(apply: (...args: A) => void) {
+  /**
+   * Wrap a view transition, which applies a fresh server response: it does
+   * nothing once the app has reloaded, and it outdates an in-place load that
+   * is still under way.
+   */
+  function transition<A extends unknown[]>(apply: (...args: A) => void) {
     const owner = generation
     return (...args: A) => {
-      if (owner === generationRef.current) apply(...args)
+      if (owner !== generationRef.current) return
+      transitionsRef.current += 1
+      apply(...args)
     }
   }
 
@@ -224,11 +236,12 @@ export default function App() {
   const state = assessment?.state ?? 'setup'
   const role = ROLE[state]
   // What the shell shows. A failed Start over is shown only while this equals
-  // the key from its click, and dropped for good on the first render where it
-  // does not (also when the failure arrives late): the same key can recur, and
-  // that is a later visit. Start over is offered only in a teacher state and the
-  // state is part of the key, so a student screen never shows the failure.
+  // the key from its click. Start over is offered only in a teacher state and
+  // the state is part of the key, so a student screen never shows the failure.
   // `status` counts too: a held in-place reload can fail without a new generation.
+  // Within one generation the key only moves forward (an older load is dropped
+  // after any transition), so it does not recur; dropping the failure for good
+  // once the key differs is a guard on its destructive retry all the same.
   const screenKey = [
     generation,
     status,
@@ -248,7 +261,7 @@ export default function App() {
           <QuestionReview
             assessment={assessment}
             drafts={drafts}
-            onApproved={current(startInterview)}
+            onApproved={transition(startInterview)}
           />
         )
       }
@@ -258,7 +271,7 @@ export default function App() {
           <SetupView
             content={content}
             assessment={assessment}
-            onDrafted={current((created, proposed) =>
+            onDrafted={transition((created, proposed) =>
               showDrafts(created, proposed.questions),
             )}
           />
@@ -279,7 +292,7 @@ export default function App() {
       ) : (
         <InterviewView
           assessment={assessment}
-          onCompleted={current(finishInterview)}
+          onCompleted={transition(finishInterview)}
         />
       )
     }

@@ -339,7 +339,7 @@ describe('App when Start over fails', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Cannot reach')
   })
 
-  it('does not bring back a failed reset when its screen recurs', async () => {
+  it('does not bring back a failed reset when an older load settles', async () => {
     freshSession()
     vi.mocked(createAssessment)
       .mockRejectedValueOnce(
@@ -371,11 +371,11 @@ describe('App when Start over fails', () => {
     })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    // The held load lands the shell back on the empty setup screen.
+    // The held load is older than the drafts, so it changes nothing.
     await act(async () => finishLoad())
 
     expect(
-      await screen.findByRole('heading', { name: 'Set up an assessment' }),
+      screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

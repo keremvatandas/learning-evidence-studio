@@ -4,22 +4,37 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import {
   ApiError,
+  createAssessment,
+  draftQuestions,
+  getExample,
   getReport,
   getSession,
   saveReview,
+  type Example,
   type SavedReview,
 } from './api'
-import { makeAssessment, makeReport, questions } from './test/fixtures'
-import { sessionIn } from './test/session'
+import {
+  drafts,
+  example,
+  makeAssessment,
+  makeReport,
+  questions,
+} from './test/fixtures'
+import { freshSession, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
   getSession: vi.fn(),
   getExample: vi.fn(),
   getAssessment: vi.fn(),
+  createAssessment: vi.fn(),
+  draftQuestions: vi.fn(),
   getReport: vi.fn(),
   saveReview: vi.fn(),
 }))
+
+const offline = () =>
+  new ApiError(0, 'network_error', 'Cannot reach the server.')
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -71,5 +86,57 @@ describe('App after a conflicting write', () => {
       await screen.findByRole('article', { name: /^G2/ }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
+
+describe('App when the teacher moves on during a reload', () => {
+  /** A create conflicts and reloads in place (held); the retry reaches drafts. */
+  async function draftDuringHeldReload(load: Promise<Example>) {
+    freshSession()
+    vi.mocked(createAssessment)
+      .mockRejectedValueOnce(
+        new ApiError(409, 'assessment_exists', 'Already exists.'),
+      )
+      .mockResolvedValueOnce(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const create = { name: 'Review question drafts' }
+    const button = await screen.findByRole('button', create)
+    vi.mocked(getExample).mockReturnValue(load)
+    await user.click(button)
+    await user.click(screen.getByRole('button', create))
+    await screen.findByRole('heading', { level: 1, name: create.name })
+  }
+
+  it('keeps the drafts when the older load succeeds afterwards', async () => {
+    let finishLoad: () => void = () => {}
+    await draftDuringHeldReload(
+      new Promise((resolve) => (finishLoad = () => resolve(example))),
+    )
+
+    await act(async () => finishLoad())
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the drafts when the older load fails afterwards', async () => {
+    let failLoad: () => void = () => {}
+    await draftDuringHeldReload(
+      new Promise((_, reject) => (failLoad = () => reject(offline()))),
+    )
+
+    await act(async () => failLoad())
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
+    ).toBeInTheDocument()
   })
 })
