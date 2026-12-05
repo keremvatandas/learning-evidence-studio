@@ -92,19 +92,20 @@ def test_write_without_session_is_rejected(client: FlaskClient) -> None:
     assert response.get_json()["code"] == "csrf_failed"
 
 
-def test_delete_session_removes_it_and_expires_the_cookie(
+def test_delete_session_removes_it_and_leaves_the_cookie_alone(
     app: Flask, client: FlaskClient, csrf: dict[str, str]
 ) -> None:
+    """A delayed 204 must not expire the cookie of a session created since."""
     response = client.delete("/api/session", headers=csrf)
 
     assert response.status_code == 204
-    assert "studio_session=;" in response.headers["Set-Cookie"]
-    assert client.get_cookie("studio_session") is None
+    assert "Set-Cookie" not in response.headers
     assert _session_rows(app) == []
 
-    fresh = client.get("/api/session").get_json()
-    assert fresh["csrfToken"] != csrf["X-CSRF-Token"]
-    assert fresh["assessment"] is None
+    fresh = client.get("/api/session")  # the stale cookie names no session
+    assert fresh.headers["Set-Cookie"].startswith("studio_session=")
+    assert fresh.get_json()["csrfToken"] != csrf["X-CSRF-Token"]
+    assert fresh.get_json()["assessment"] is None
 
 
 def test_delete_session_cascades_to_what_it_owns(

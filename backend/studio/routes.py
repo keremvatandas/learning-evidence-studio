@@ -104,19 +104,16 @@ def get_session() -> ResponseReturnValue:
 
 @api.delete("/session")
 def end_session() -> ResponseReturnValue:
-    """Delete the session and everything it owns, and expire the cookie."""
+    """Delete the session and everything it owns.
+
+    The cookie is left alone: a delayed response must not expire the cookie of a
+    session created since. The stale cookie names no session, so the next
+    `GET /session` starts a new one and replaces it.
+    """
     session_id = _session_id()
     with write_transaction() as conn:
         delete_session(conn, session_id)
-    response = Response(status=204)
-    response.delete_cookie(
-        COOKIE_NAME,
-        path="/",
-        httponly=True,
-        samesite="Strict",
-        secure=current_app.config["SESSION_COOKIE_SECURE"],
-    )
-    return response
+    return Response(status=204)
 
 
 @api.get("/example")
