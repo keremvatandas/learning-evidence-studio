@@ -5,6 +5,7 @@ import {
   completeInterview,
   createAssessment,
   endSession,
+  getExample,
   getHealth,
   getSession,
   saveAnswer,
@@ -283,5 +284,60 @@ describe('write endpoints', () => {
       method: 'PUT',
       body: input,
     })
+  })
+})
+
+describe('request time limit', () => {
+  /** Stub every request's time limit with a signal the test aborts. */
+  function stubTimeout() {
+    const timeout = new AbortController()
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+    const abort = () =>
+      timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+    return { spy, signal: timeout.signal, abort }
+  }
+
+  const hangUntilAborted: typeof fetch = (_url, init) =>
+    new Promise((_, reject) =>
+      init?.signal?.addEventListener('abort', () =>
+        reject(init.signal?.reason),
+      ),
+    )
+
+  it.each([
+    ['a read', () => getExample()],
+    [
+      'a write',
+      () => saveAnswer('a', 'q', { status: 'answered', text: 'Answer' }),
+    ],
+  ])('gives up on %s that hangs', async (_, send) => {
+    const timeout = stubTimeout()
+    fetchMock.mockImplementation(hangUntilAborted)
+
+    const sending = send()
+    expect(timeout.spy).toHaveBeenCalledWith(15_000)
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(timeout.signal)
+    timeout.abort()
+
+    await expect(sending).rejects.toMatchObject({ code: 'network_error' })
+  })
+
+  it('maps a time-out while reading an error body to network_error', async () => {
+    const timeout = stubTimeout()
+    const body = new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{"code":'))
+        timeout.signal.addEventListener('abort', () =>
+          stream.error(timeout.signal.reason),
+        )
+      },
+    })
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 503 }))
+
+    const loading = getExample()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    timeout.abort()
+
+    await expect(loading).rejects.toMatchObject({ code: 'network_error' })
   })
 })
