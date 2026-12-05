@@ -6,11 +6,14 @@ export interface ActionHost {
   beginWrite: () => () => void
   /** Take over a failure only fresh server state resolves; true if taken. */
   handleConflict: (error: unknown) => boolean
+  /** True while any state-changing action is in flight. */
+  writing: boolean
 }
 
 export const ActionHostContext = createContext<ActionHost>({
   beginWrite: () => () => {},
   handleConflict: () => false,
+  writing: false,
 })
 
 /**

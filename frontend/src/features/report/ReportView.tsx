@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { getReport, type Report, type SavedReview } from '../../api'
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
 import { goalLabel } from '../../labels'
+import { ActionHostContext } from '../../useAction'
 import { DecisionChip } from './DecisionChip'
 import { GoalCard } from './GoalCard'
 import './ReportView.css'
@@ -12,6 +13,8 @@ export function ReportView({ assessmentId }: { assessmentId: string }) {
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
+  // A decision still saving would print as its previous value.
+  const { writing } = useContext(ActionHostContext)
 
   useEffect(() => {
     let active = true
@@ -61,6 +64,7 @@ export function ReportView({ assessmentId }: { assessmentId: string }) {
             <button
               type="button"
               className="button button--secondary"
+              disabled={writing}
               onClick={() => window.print()}
             >
               Print report / PDF

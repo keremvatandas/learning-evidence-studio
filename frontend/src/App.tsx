@@ -290,7 +290,9 @@ export default function App() {
             />
           )}
           {status === 'ready' && (
-            <ActionHostContext value={{ beginWrite, handleConflict }}>
+            <ActionHostContext
+              value={{ beginWrite, handleConflict, writing: writes > 0 }}
+            >
               {renderView()}
             </ActionHostContext>
           )}

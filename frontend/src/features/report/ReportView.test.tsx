@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, getReport, saveReview } from '../../api'
 import { ASSESSMENT_ID, makeReport } from '../../test/fixtures'
+import { ActionHostContext } from '../../useAction'
 import { ReportView } from './ReportView'
 
 vi.mock('../../api', async (importOriginal) => ({
@@ -134,6 +135,24 @@ describe('ReportView', () => {
     ).toHaveTextContent(
       'Assessment factors follow the P-MFA model (Hämäläinen & Leiviskä, 2025).',
     )
+  })
+
+  it('does not print while a decision is saving', async () => {
+    render(
+      <ActionHostContext
+        value={{
+          beginWrite: () => () => {},
+          handleConflict: () => false,
+          writing: true,
+        }}
+      >
+        <ReportView assessmentId={ASSESSMENT_ID} />
+      </ActionHostContext>,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Print report / PDF' }),
+    ).toBeDisabled()
   })
 
   it('offers a retry when the report cannot be loaded', async () => {
