@@ -1,0 +1,243 @@
+"""Request and response models: camelCase JSON, snake_case Python, field limits."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
+from pydantic.alias_generators import to_camel
+
+from studio.errors import ApiError
+from studio.lifecycle import State
+from studio.rules import AnswerStatus, Decision, Factor
+
+MAX_SOURCE_BYTES = 32 * 1024
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
+
+
+def _fits_source_limit(value: str) -> str:
+    if len(value.encode()) > MAX_SOURCE_BYTES:
+        raise ValueError("must be at most 32 KiB of UTF-8")
+    return value
+
+
+Title = Annotated[str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)]
+Filename = Annotated[
+    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)
+]
+GoalText = Annotated[
+    str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank)
+]
+Prompt = Annotated[str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank)]
+LineNumber = Annotated[int, Field(ge=1)]
+SourceText = Annotated[str, Field(min_length=1), AfterValidator(_fits_source_limit)]
+
+
+class ApiModel(BaseModel):
+    """Base for every model: camelCase on the wire, unknown fields rejected."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        validate_by_name=True,
+        serialize_by_alias=True,
+        extra="forbid",
+    )
+
+
+class RequestModel(ApiModel):
+    """Base for request bodies: no type coercion."""
+
+    model_config = ConfigDict(strict=True)
+
+
+def to_api_error(error: ValidationError) -> ApiError:
+    """Report the first validation problem without echoing the submitted value."""
+    problems = error.errors(include_url=False, include_context=False, include_input=False)
+    if any(problem["type"] == "json_invalid" for problem in problems):
+        return ApiError(400, "bad_request", "Request body is not valid JSON.")
+    first = problems[0]
+    field = ".".join(str(part) for part in first["loc"]) or None
+    return ApiError(422, "validation_error", first["msg"], field)
+
+
+class GoalIn(RequestModel):
+    text: GoalText
+
+
+class AssessmentIn(RequestModel):
+    title: Title
+    source_filename: Filename
+    source_text: SourceText
+    goals: Annotated[list[GoalIn], Field(min_length=1, max_length=3)]
+
+
+class ExampleOut(ApiModel):
+    title: str
+    source_filename: str
+    source_text: str
+    goals: list[GoalIn]
+
+
+class AssessmentRef(ApiModel):
+    id: UUID
+    state: State
+    revision: int
+
+
+class SessionOut(ApiModel):
+    csrf_token: str
+    assessment: AssessmentRef | None
+
+
+class GoalOut(ApiModel):
+    id: UUID
+    position: int
+    text: str
+
+
+class QuestionOut(ApiModel):
+    id: UUID
+    position: int
+    goal_id: UUID
+    factor: Factor
+    prompt: str
+    line_start: int
+    line_end: int
+
+
+class AnswerOut(ApiModel):
+    question_id: UUID
+    status: AnswerStatus
+    text: str
+    answered_at: datetime
+
+
+class AssessmentOut(ApiModel):
+    id: UUID
+    title: str
+    source_filename: str
+    source_text: str
+    state: State
+    revision: int
+    created_at: datetime
+    goals: list[GoalOut]
+    questions: list[QuestionOut]
+    answers: list[AnswerOut]
+
+
+class DraftQuestion(RequestModel):
+    goal_id: UUID
+    factor: Factor
+    prompt: Prompt
+    line_start: LineNumber
+    line_end: LineNumber
+
+
+class DraftsIn(RequestModel):
+    revision: int
+    mode: Literal["offline"]
+
+
+class DraftsOut(ApiModel):
+    mode: Literal["offline", "manual"]
+    questions: list[DraftQuestion]
+
+
+class InterviewIn(RequestModel):
+    revision: int
+    questions: Annotated[list[DraftQuestion], Field(min_length=3, max_length=5)]
+
+
+class InterviewOut(ApiModel):
+    state: State
+    revision: int
+    questions: list[QuestionOut]
+
+
+class AnswerIn(RequestModel):
+    status: AnswerStatus
+    text: Annotated[str, Field(max_length=4000)]
+
+
+class CompletionIn(RequestModel):
+    revision: int
+    confirm_skipped: bool
+
+
+class CompletionOut(ApiModel):
+    state: State
+    revision: int
+
+
+class ReviewIn(RequestModel):
+    decision: Decision
+    note: Annotated[str, Field(max_length=1000)] = ""
+    cited_question_ids: list[UUID]
+
+
+class ReportReview(ApiModel):
+    decision: Decision
+    note: str
+    cited_question_ids: list[UUID]
+    decided_at: datetime | None
+
+
+class ReviewOut(ReportReview):
+    goal_id: UUID
+
+
+class ReportAssessment(ApiModel):
+    id: UUID
+    title: str
+    source_filename: str
+    source_text: str
+    state: State
+    revision: int
+
+
+class CoverageOut(ApiModel):
+    question_id: UUID
+    factor: Factor
+    status: AnswerStatus | None
+
+
+class ReportAnswer(ApiModel):
+    status: AnswerStatus
+    text: str
+    answered_at: datetime
+
+
+class ReportQuestion(ApiModel):
+    id: UUID
+    position: int
+    factor: Factor
+    prompt: str
+    line_start: int
+    line_end: int
+    answer: ReportAnswer | None
+
+
+class ReportGoal(ApiModel):
+    id: UUID
+    position: int
+    text: str
+    coverage: list[CoverageOut]
+    questions: list[ReportQuestion]
+    review: ReportReview
+
+
+class ReportOut(ApiModel):
+    assessment: ReportAssessment
+    goals: list[ReportGoal]

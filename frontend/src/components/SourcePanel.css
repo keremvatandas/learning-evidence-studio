@@ -1,0 +1,104 @@
+.source-panel {
+  min-width: 0;
+  padding: var(--space-4);
+  color: var(--color-code-text);
+  background: var(--color-code-bg);
+  border-radius: var(--radius-large);
+}
+
+.source-panel__filename {
+  margin: 0 0 var(--space-3);
+  padding-bottom: var(--space-3);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  border-bottom: 1px solid var(--color-code-rule);
+}
+
+.source-panel__scroll {
+  overflow-x: auto;
+}
+
+.source-panel__scroll:focus-visible {
+  outline-color: var(--color-code-focus);
+}
+
+.source-panel__lines {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-code);
+  font-size: 0.9375rem;
+  line-height: 2.2;
+  tab-size: 4;
+}
+
+.source-panel__lines li {
+  display: flex;
+}
+
+.source-panel__number {
+  flex: none;
+  width: 2.5rem;
+  padding-right: var(--space-3);
+  color: var(--color-code-muted);
+  font-size: 0.8125rem;
+  text-align: right;
+  user-select: none;
+  border-left: 4px solid transparent;
+}
+
+.source-panel__lines code {
+  padding-right: var(--space-3);
+  font-family: inherit;
+  white-space: pre;
+}
+
+.source-panel__lines .is-referenced {
+  background: var(--color-code-highlight);
+}
+
+.source-panel__lines .is-referenced .source-panel__number {
+  color: var(--color-code-text);
+  border-left-color: var(--color-code-mark);
+}
+
+.source-panel__caption {
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-3);
+  color: var(--color-code-muted);
+  font-size: 0.875rem;
+  border-top: 1px solid var(--color-code-rule);
+}
+
+@media print {
+  .source-panel {
+    color: var(--color-text);
+    background: none;
+    border: 1px solid var(--color-border);
+  }
+
+  .source-panel__scroll {
+    overflow: visible;
+  }
+
+  .source-panel__lines {
+    width: auto;
+  }
+
+  .source-panel__lines code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .source-panel__number,
+  .source-panel__caption {
+    color: var(--color-text-muted);
+  }
+
+  .source-panel__lines .is-referenced {
+    background: none;
+  }
+}

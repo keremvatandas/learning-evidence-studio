@@ -1,0 +1,15 @@
+.question-step__goal {
+  margin-bottom: var(--space-4);
+}
+
+.question-step__previous {
+  margin-left: auto;
+}
+
+.interview-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  font-style: italic;
+}

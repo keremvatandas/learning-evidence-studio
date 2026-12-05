@@ -1,0 +1,343 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ApiError,
+  completeInterview,
+  createAssessment,
+  endSession,
+  getExample,
+  getHealth,
+  getSession,
+  saveAnswer,
+  saveReview,
+} from './api'
+
+const fetchMock = vi.fn<typeof fetch>()
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  fetchMock.mockReset()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('getHealth', () => {
+  it('requests /api/health as JSON and returns the body', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ status: 'ok' }))
+
+    await expect(getHealth()).resolves.toEqual({ status: 'ok' })
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/health')
+    expect(new Headers(init?.headers).get('Accept')).toBe('application/json')
+  })
+
+  it('turns the backend error shape into an ApiError', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          code: 'invalid_title',
+          message: 'Title is required.',
+          field: 'title',
+        },
+        422,
+      ),
+    )
+
+    const error = await getHealth().catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      status: 422,
+      code: 'invalid_title',
+      message: 'Title is required.',
+      field: 'title',
+    })
+  })
+
+  it('reports an error without the backend shape by its status', async () => {
+    fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }))
+
+    await expect(getHealth()).rejects.toMatchObject({
+      status: 502,
+      code: 'unexpected_response',
+    })
+  })
+
+  it('maps a network failure to network_error with status 0', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+
+    await expect(getHealth()).rejects.toMatchObject({
+      status: 0,
+      code: 'network_error',
+    })
+  })
+})
+
+describe('CSRF protection', () => {
+  const ID = '11111111-1111-4111-8111-111111111111'
+
+  it('shares one in-flight session request between callers', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ csrfToken: 'only', assessment: null }),
+    )
+
+    const [first, second] = await Promise.all([getSession(), getSession()])
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(second).toBe(first)
+  })
+
+  it('lets separate tabs share the replacement cookie after a reset', async () => {
+    vi.resetModules()
+    const secondTab = await import('./api')
+    let cookie: string | null = null
+    let created = 0
+    fetchMock.mockImplementation(async () => {
+      // Requests carry the cookie at dispatch. Set-Cookie arrives with the response.
+      const session = cookie ?? `replacement-${++created}`
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cookie = session
+      return jsonResponse({ csrfToken: session, assessment: null })
+    })
+
+    const [first, second] = await Promise.all([
+      getSession(),
+      secondTab.getSession(),
+    ])
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(created).toBe(1)
+    expect(first.csrfToken).toBe(second.csrfToken)
+  })
+
+  it('gives up on a hanging session load so other tabs can load theirs', async () => {
+    const timeout = new AbortController()
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(timeout.signal)
+    vi.resetModules()
+    const secondTab = await import('./api')
+    fetchMock
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_, reject) =>
+            init?.signal?.addEventListener('abort', () =>
+              reject(init.signal?.reason),
+            ),
+          ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 't2', assessment: null }),
+      )
+
+    const first = getSession()
+    const second = secondTab.getSession()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    expect(timeoutSpy).toHaveBeenCalledWith(15_000)
+    timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+
+    await expect(first).rejects.toMatchObject({ code: 'network_error' })
+    await expect(second).resolves.toMatchObject({ csrfToken: 't2' })
+  })
+
+  it('maps a session load that times out while reading the body', async () => {
+    const timeout = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+    const body = new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{"csrfToken":'))
+        timeout.signal.addEventListener('abort', () =>
+          stream.error(timeout.signal.reason),
+        )
+      },
+    })
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 200 }))
+
+    const loading = getSession()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+
+    await expect(loading).rejects.toMatchObject({ code: 'network_error' })
+  })
+
+  it('explains how to open a session when Web Locks are unavailable', async () => {
+    vi.stubGlobal('navigator', {})
+    await expect(getSession()).rejects.toMatchObject({
+      code: 'session_lock_unavailable',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends the token from getSession on every write', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ state: 'review', revision: 3 }))
+
+    await getSession()
+    await completeInterview(ID, 2)
+
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe(`/api/assessments/${ID}/completion`)
+    expect(init?.method).toBe('PUT')
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('token-1')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      revision: 2,
+      confirmSkipped: true,
+    })
+  })
+
+  it('does not send the token on reads', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }))
+
+    await getSession()
+    await getHealth()
+
+    const [, init] = fetchMock.mock.calls[1]
+    expect(new Headers(init?.headers).has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('ends the session with DELETE and accepts the empty 204', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await getSession()
+    await expect(endSession()).resolves.toBeUndefined()
+
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/session')
+    expect(init?.method).toBe('DELETE')
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('token-1')
+  })
+})
+
+describe('write endpoints', () => {
+  const ID = '11111111-1111-4111-8111-111111111111'
+  const OTHER = '22222222-2222-4222-8222-222222222222'
+
+  function lastRequest() {
+    const [url, init] = fetchMock.mock.calls.at(-1) ?? []
+    return { url, method: init?.method, body: JSON.parse(String(init?.body)) }
+  }
+
+  it('creates an assessment under the client-chosen id', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, 201))
+    const input = {
+      title: 'T',
+      sourceFilename: 'a.py',
+      sourceText: 'x\n',
+      goals: [{ text: 'G' }],
+    }
+
+    await createAssessment(ID, input)
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}`,
+      method: 'PUT',
+      body: input,
+    })
+  })
+
+  it('saves an answer for one question', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}))
+
+    await saveAnswer(ID, OTHER, { status: 'skipped', text: '' })
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}/answers/${OTHER}`,
+      method: 'PUT',
+      body: { status: 'skipped', text: '' },
+    })
+  })
+
+  it('saves a review for one goal', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}))
+    const input = {
+      decision: 'follow_up' as const,
+      note: 'Ask again',
+      citedQuestionIds: [OTHER],
+    }
+
+    await saveReview(ID, OTHER, input)
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}/reviews/${OTHER}`,
+      method: 'PUT',
+      body: input,
+    })
+  })
+})
+
+describe('request time limit', () => {
+  /** Stub every request's time limit with a signal the test aborts. */
+  function stubTimeout() {
+    const timeout = new AbortController()
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+    const abort = () =>
+      timeout.abort(new DOMException('Timed out.', 'TimeoutError'))
+    return { spy, signal: timeout.signal, abort }
+  }
+
+  const hangUntilAborted: typeof fetch = (_url, init) =>
+    new Promise((_, reject) =>
+      init?.signal?.addEventListener('abort', () =>
+        reject(init.signal?.reason),
+      ),
+    )
+
+  it.each([
+    ['a read', () => getExample()],
+    [
+      'a write',
+      () => saveAnswer('a', 'q', { status: 'answered', text: 'Answer' }),
+    ],
+  ])('gives up on %s that hangs', async (_, send) => {
+    const timeout = stubTimeout()
+    fetchMock.mockImplementation(hangUntilAborted)
+
+    const sending = send()
+    expect(timeout.spy).toHaveBeenCalledWith(15_000)
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(timeout.signal)
+    timeout.abort()
+
+    await expect(sending).rejects.toMatchObject({ code: 'network_error' })
+  })
+
+  it('maps a time-out while reading an error body to network_error', async () => {
+    const timeout = stubTimeout()
+    const body = new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{"code":'))
+        timeout.signal.addEventListener('abort', () =>
+          stream.error(timeout.signal.reason),
+        )
+      },
+    })
+    fetchMock.mockResolvedValueOnce(new Response(body, { status: 503 }))
+
+    const loading = getExample()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    timeout.abort()
+
+    await expect(loading).rejects.toMatchObject({ code: 'network_error' })
+  })
+})

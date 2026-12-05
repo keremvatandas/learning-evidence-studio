@@ -1,0 +1,25 @@
+.setup-goals-heading {
+  margin: 0 0 var(--space-3);
+  font-size: 1.125rem;
+}
+
+.setup-goals {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-goals__item {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-3);
+  background: var(--color-surface-muted);
+  border-radius: var(--radius);
+}
+
+.setup-goals__text {
+  margin: 0;
+}

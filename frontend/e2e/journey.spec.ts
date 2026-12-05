@@ -1,0 +1,156 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+const Q1_ANSWER =
+  'The lookup finds no row, so the branch on line 3 returns <b>missing</b> with 404.'
+const Q2_ANSWER =
+  'Catch the store timeout and return 503 so the client retries.'
+const G2_NOTE = 'Ask which failure the new test would simulate.'
+
+/** Fail on serious or critical axe violations only. */
+async function expectAccessible(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  const severe = violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)
+  expect(severe).toEqual([])
+}
+
+function heading(page: Page, name: string) {
+  return page.getByRole('heading', { level: 1, name })
+}
+
+function goalCard(page: Page, label: 'G1' | 'G2') {
+  return page.getByRole('article', { name: new RegExp(`^${label} `) })
+}
+
+async function decide(
+  card: Locator,
+  decision: string,
+  questionLabel: string,
+  note?: string,
+) {
+  await card.getByRole('radio', { name: decision }).check()
+  if (note) await card.getByRole('textbox', { name: 'Teacher note' }).fill(note)
+  await card
+    .getByRole('checkbox', { name: new RegExp(`^${questionLabel} `) })
+    .check()
+  await card.getByRole('button', { name: 'Save decision' }).click()
+  await expect(card.getByRole('status')).toHaveText('Decision saved.')
+}
+
+async function expectDecisions(page: Page) {
+  const g1 = goalCard(page, 'G1')
+  const g1Decision = g1.getByRole('region', { name: 'Saved decision' })
+  await expect(g1Decision).toContainText('Sufficient evidence')
+  await expect(g1Decision).toContainText('Cited evidence: Q1')
+  await expect(g1.getByText(Q1_ANSWER, { exact: true })).toBeVisible()
+
+  const g2Decision = goalCard(page, 'G2').getByRole('region', {
+    name: 'Saved decision',
+  })
+  await expect(g2Decision).toContainText('Follow-up needed')
+  await expect(g2Decision).toContainText('Cited evidence: Q3')
+  await expect(g2Decision).toContainText(G2_NOTE)
+}
+
+/** Under print media, what the teacher prints must be visible, not merely present. */
+async function expectPrintedDecisions(page: Page) {
+  const printed: [label: 'G1' | 'G2', decision: string, cited: string][] = [
+    ['G1', 'Sufficient evidence', 'Cited evidence: Q1'],
+    ['G2', 'Follow-up needed', 'Cited evidence: Q3'],
+  ]
+  for (const [label, decision, cited] of printed) {
+    const saved = goalCard(page, label).getByRole('region', {
+      name: 'Saved decision',
+    })
+    await expect(saved.getByText(decision, { exact: true })).toBeVisible()
+    await expect(saved.getByText(cited, { exact: true })).toBeVisible()
+  }
+  await expect(
+    goalCard(page, 'G2')
+      .getByRole('region', { name: 'Saved decision' })
+      .getByText(G2_NOTE),
+  ).toBeVisible()
+  await expect(
+    goalCard(page, 'G1').getByText(Q1_ANSWER, { exact: true }),
+  ).toBeVisible()
+
+  const controls = await page.locator('button, input, textarea').all()
+  expect(controls.length).toBeGreaterThan(0)
+  for (const control of controls) {
+    await expect(control).toBeHidden()
+  }
+}
+
+test('teacher sets up, student answers, teacher decides', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  // Teacher: setup and question review.
+  await page.goto('/')
+  await expect(heading(page, 'Set up an assessment')).toBeFocused()
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Review question drafts' }).click()
+
+  await expect(heading(page, 'Review question drafts')).toBeVisible()
+  await expectAccessible(page)
+  await page
+    .getByRole('button', { name: 'Approve and start interview' })
+    .click()
+
+  // Student: interview.
+  await expect(heading(page, 'Hand the device to the student')).toBeVisible()
+  await page.getByRole('button', { name: 'Start interview' }).click()
+
+  await expect(heading(page, 'Assessment interview')).toBeVisible()
+  await expect(page.getByText('Referenced lines 3–4')).toBeVisible()
+  await expectAccessible(page)
+  const answer = page.getByRole('textbox', { name: 'Your answer' })
+  await answer.fill(Q1_ANSWER)
+  await page.getByRole('button', { name: 'Save and continue' }).click()
+
+  await expect(page.getByText('Question 2 of 3')).toBeVisible()
+  await answer.fill(Q2_ANSWER)
+  await page.getByRole('button', { name: 'Save and continue' }).click()
+
+  await expect(page.getByText('Question 3 of 3')).toBeVisible()
+  await page.getByRole('button', { name: 'Skip question' }).click()
+
+  await expect(page.getByText('2 answered')).toBeVisible()
+  await expect(page.getByText('1 skipped')).toBeVisible()
+  await page.getByRole('button', { name: 'Finish interview' }).click()
+
+  // Teacher: report and decisions.
+  await expect(
+    heading(page, 'Hand the device back to your teacher'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Open teacher review' }).click()
+
+  await expect(heading(page, 'Evidence report')).toBeVisible()
+  await expectAccessible(page)
+  await decide(goalCard(page, 'G1'), 'Sufficient evidence', 'Q1')
+  await decide(goalCard(page, 'G2'), 'Follow-up needed', 'Q3', G2_NOTE)
+  await expectDecisions(page)
+
+  await page.reload()
+  await expect(heading(page, 'Evidence report')).toBeVisible()
+  await expectDecisions(page)
+
+  await page.emulateMedia({ media: 'print' })
+  await expectPrintedDecisions(page)
+  await page.emulateMedia({ media: 'screen' })
+
+  // Another device (a fresh context) cannot see this report.
+  const session = await page.request.get('/api/session')
+  const { assessment } = (await session.json()) as {
+    assessment: { id: string }
+  }
+  const other = await browser.newContext()
+  const response = await other.request.get(
+    `${baseURL}/api/assessments/${assessment.id}/report`,
+  )
+  expect(response.status()).toBe(404)
+  await other.close()
+})
