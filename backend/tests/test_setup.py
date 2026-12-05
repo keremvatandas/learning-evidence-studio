@@ -88,7 +88,8 @@ def test_edit_use_case_checks_the_revision_before_writing(
     assert (caught.value.status, caught.value.code) == (409, "stale_revision")
 
 
-@pytest.mark.parametrize("revision", [0, 2])
+# 2**63 does not fit an SQLite integer: it must still read as stale, not crash.
+@pytest.mark.parametrize("revision", [0, 2, 2**63])
 def test_stale_edit_changes_nothing(
     client: FlaskClient, csrf: dict[str, str], revision: int
 ) -> None:

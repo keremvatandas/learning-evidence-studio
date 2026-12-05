@@ -265,6 +265,23 @@ def test_completion_requires_confirming_skips(client: FlaskClient, csrf: dict[st
     assert (late.status_code, late.get_json()["code"]) == (409, "invalid_state")
 
 
+def test_completion_with_an_out_of_range_revision_is_stale(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    assessment = approve_example(client, csrf)
+
+    # 2**63 does not fit an SQLite integer: it must read as stale, not crash.
+    response = client.put(
+        _url(assessment, "/completion"),
+        json={"revision": 2**63, "confirmSkipped": True},
+        headers=csrf,
+    )
+
+    assert (response.status_code, response.get_json()["code"]) == (409, "stale_revision")
+    unchanged = client.get(_url(assessment)).get_json()
+    assert (unchanged["state"], unchanged["revision"]) == ("interview", 2)
+
+
 def test_other_session_cannot_answer(app: Flask, client: FlaskClient, csrf: dict[str, str]) -> None:
     assessment = approve_example(client, csrf)
     other = app.test_client()

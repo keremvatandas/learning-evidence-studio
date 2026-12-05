@@ -56,7 +56,7 @@ export function QuestionCard({
         inputMode="numeric"
         className="field-input"
         readOnly={locked}
-        // An emptied field is sent as it is; the server reports it.
+        // An emptied field stays NaN, which blocks approval until it is filled.
         value={Number.isNaN(value) ? '' : value}
         onChange={(event) =>
           set({

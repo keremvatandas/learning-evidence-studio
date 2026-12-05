@@ -199,7 +199,9 @@ def edit_setup(
     No question exists in setup, so the goals are replaced with new ids. Drafts made
     for the old revision stop applying because the revision changes.
     """
-    load_assessment(conn, session_id, assessment_id, Action.EDIT, lock=True)
+    row = load_assessment(conn, session_id, assessment_id, Action.EDIT, lock=True)
+    # Compared in Python first: a revision too large for SQLite cannot be bound.
+    check_revision(row, data.revision)
     result = conn.execute(
         update(assessment)
         .where(

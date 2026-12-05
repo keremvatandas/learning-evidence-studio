@@ -185,6 +185,48 @@ describe('QuestionReview', () => {
     )
   })
 
+  it('blocks approval while a question has no text', async () => {
+    const { user } = renderReview([], 'manual')
+
+    for (let i = 0; i < 3; i++) {
+      await user.click(screen.getByRole('button', { name: 'Add question' }))
+    }
+    await user.type(control('Q2', 'Question'), '   ')
+
+    const reason = 'Q1, Q2, and Q3 need question text.'
+    expect(screen.getByText(reason)).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', approve)).toBeDisabled()
+    expect(screen.getByRole('button', approve)).toHaveAccessibleDescription(
+      reason,
+    )
+
+    await user.type(control('Q1', 'Question'), 'Why 404?')
+    await user.type(control('Q3', 'Question'), 'Why?')
+    expect(screen.getByText('Q2 needs question text.')).toBeInTheDocument()
+
+    await user.type(control('Q2', 'Question'), 'What would you retry?')
+    expect(screen.getByText('Ready to approve.')).toBeInTheDocument()
+    expect(screen.getByRole('button', approve)).toBeEnabled()
+  })
+
+  it.each([
+    ['the first line is after the last', '3', '2'],
+    ['the last line is beyond the source', '1', '6'],
+    ['a line field is empty', '', '2'],
+  ])('blocks approval when %s', async (_, first, last) => {
+    const { user } = renderReview()
+
+    await user.clear(control('Q2', 'First line'))
+    if (first) await user.type(control('Q2', 'First line'), first)
+    await user.clear(control('Q2', 'Last line'))
+    await user.type(control('Q2', 'Last line'), last)
+
+    const reason =
+      'Q2 needs source lines from 1 to 5, with the first not after the last.'
+    expect(screen.getByText(reason)).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', approve)).toBeDisabled()
+  })
+
   it('allows approval once the set is complete', () => {
     renderReview()
 

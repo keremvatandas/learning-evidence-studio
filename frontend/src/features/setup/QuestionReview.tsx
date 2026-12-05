@@ -11,7 +11,12 @@ import {
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { lineCount, SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
-import { FACTOR_LABELS, goalLabel, pluralize } from '../../labels'
+import {
+  FACTOR_LABELS,
+  goalLabel,
+  pluralize,
+  questionLabel,
+} from '../../labels'
 import { useAction } from '../../useAction'
 import { useFieldErrors } from '../../useFieldErrors'
 import { QuestionCard } from './QuestionCard'
@@ -54,7 +59,7 @@ export function QuestionReview({
   // The card last focused, whose lines the source panel highlights.
   const [focused, setFocused] = useState<number | null>(null)
   const lastLine = lineCount(assessment.sourceText)
-  const blockers = approvalBlockers(questions, assessment.goals)
+  const blockers = approvalBlockers(questions, assessment.goals, lastLine)
   const statusId = `${ids}-status`
 
   function approve() {
@@ -101,10 +106,7 @@ export function QuestionReview({
 
   const shownQuestion = focused === null ? undefined : questions[focused]
   const highlight =
-    shownQuestion &&
-    shownQuestion.lineStart >= 1 &&
-    shownQuestion.lineStart <= shownQuestion.lineEnd &&
-    shownQuestion.lineEnd <= lastLine
+    shownQuestion && validRange(shownQuestion, lastLine)
       ? { start: shownQuestion.lineStart, end: shownQuestion.lineEnd }
       : undefined
 
@@ -238,8 +240,29 @@ function GoalFactors({ questions }: { questions: DraftQuestion[] }) {
   )
 }
 
+/** True when the question cites whole lines `1 ≤ start ≤ end ≤ lastLine`. */
+function validRange({ lineStart, lineEnd }: DraftQuestion, lastLine: number) {
+  return (
+    Number.isInteger(lineStart) &&
+    Number.isInteger(lineEnd) && // an emptied field is NaN
+    lineStart >= 1 &&
+    lineStart <= lineEnd &&
+    lineEnd <= lastLine
+  )
+}
+
+/** "Q1 needs" or "Q1 and Q3 need", for the questions at `indexes`. */
+function questionsThat(indexes: number[], one: string, many: string) {
+  const labels = indexes.map((index) => questionLabel(index + 1))
+  return `${LIST.format(labels)} ${labels.length === 1 ? one : many}`
+}
+
 /** What stops the server from accepting the set, in plain words. */
-function approvalBlockers(questions: DraftQuestion[], goals: Goal[]) {
+function approvalBlockers(
+  questions: DraftQuestion[],
+  goals: Goal[],
+  lastLine: number,
+) {
   const blockers: string[] = []
   const count = questions.length
   if (count < MIN_QUESTIONS) {
@@ -256,6 +279,20 @@ function approvalBlockers(questions: DraftQuestion[], goals: Goal[]) {
   if (uncovered.length > 0) {
     const verb = uncovered.length === 1 ? 'has' : 'have'
     blockers.push(`${LIST.format(uncovered)} ${verb} no question yet.`)
+  }
+  const indexesWhere = (fails: (q: DraftQuestion) => boolean) =>
+    questions.flatMap((q, index) => (fails(q) ? [index] : []))
+  // The same idea as the server's not-blank check on the prompt, though the
+  // two trim slightly different characters; the server stays the authority.
+  const blank = indexesWhere((q) => q.prompt.trim() === '')
+  if (blank.length > 0) {
+    blockers.push(`${questionsThat(blank, 'needs', 'need')} question text.`)
+  }
+  const outOfRange = indexesWhere((q) => !validRange(q, lastLine))
+  if (outOfRange.length > 0) {
+    blockers.push(
+      `${questionsThat(outOfRange, 'needs', 'need')} source lines from 1 to ${lastLine}, with the first not after the last.`,
+    )
   }
   return blockers
 }
