@@ -78,6 +78,13 @@ export default function App() {
   const [writes, setWrites] = useState(0)
   const [resetting, setResetting] = useState(false)
   const resettingRef = useRef(false)
+  // Bumped whenever another screen shows. A failed Start over is shown only on
+  // the screen it was started from, however late the failure arrives.
+  const [screen, setScreen] = useState(0)
+  const [resetFailure, setResetFailure] = useState<{
+    screen: number
+    error: unknown
+  } | null>(null)
   // Bumped whenever the app reloads; responses from before are ignored.
   const [generation, setGeneration] = useState(0)
   const generationRef = useRef(0)
@@ -128,8 +135,14 @@ export default function App() {
     }
   }
 
+  /** Another screen shows: a failed Start over from the previous one is hidden. */
+  function nextScreen() {
+    setScreen((count) => count + 1)
+  }
+
   function reload() {
     newGeneration()
+    nextScreen()
     setStatus('loading')
     setError(null)
     setNotice('')
@@ -159,7 +172,7 @@ export default function App() {
     } else {
       // In place: views that still apply keep their unsaved input.
       newGeneration()
-      setError(null) // a failed Start over may no longer apply
+      nextScreen()
       setNotice(CONFLICT_NOTICE)
       setAttempt((count) => count + 1)
     }
@@ -170,11 +183,14 @@ export default function App() {
     if (resettingRef.current) return
     resettingRef.current = true
     setResetting(true)
+    const startedOn = screen
     try {
       await endSession()
-      reload()
+      reload() // even late: the data is gone
     } catch (caught) {
-      if (!handleConflict(caught)) setError(caught)
+      if (!handleConflict(caught)) {
+        setResetFailure({ screen: startedOn, error: caught })
+      }
     } finally {
       resettingRef.current = false
       setResetting(false)
@@ -194,14 +210,14 @@ export default function App() {
 
   function showDrafts(created: Assessment, proposed: DraftQuestion[]) {
     setNotice('')
-    setError(null)
+    nextScreen()
     setAssessment(created)
     setDrafts(proposed)
   }
 
   function startInterview(started: InterviewStarted) {
     setNotice('')
-    setError(null)
+    nextScreen()
     setAssessment((current) => current && { ...current, ...started })
     setDrafts(null)
     setHandoff(true)
@@ -209,9 +225,14 @@ export default function App() {
 
   function finishInterview(completion: Completion) {
     setNotice('')
-    setError(null)
+    nextScreen()
     setAssessment((current) => current && { ...current, ...completion })
     setHandoff(true)
+  }
+
+  function leaveHandoff() {
+    nextScreen()
+    setHandoff(false)
   }
 
   const state = assessment?.state ?? 'setup'
@@ -247,7 +268,7 @@ export default function App() {
         <HandoffView
           heading="Hand the device to the student"
           action="Start interview"
-          onContinue={() => setHandoff(false)}
+          onContinue={leaveHandoff}
         >
           The questions are approved. Pass the device to the student, who starts
           the interview.
@@ -263,7 +284,7 @@ export default function App() {
       <HandoffView
         heading="Hand the device back to your teacher"
         action="Open teacher review"
-        onContinue={() => setHandoff(false)}
+        onContinue={leaveHandoff}
       >
         Thank you. Your answers are saved. Pass the device back to your teacher.
       </HandoffView>
@@ -296,11 +317,12 @@ export default function App() {
           <p role="status" className="live-status">
             {status === 'loading' ? 'Loading…' : notice}
           </p>
-          {error !== null && (
+          {error !== null && <ErrorAlert error={error} onRetry={reload} />}
+          {resetFailure?.screen === screen && (
             <ErrorAlert
-              error={error}
+              error={resetFailure.error}
               // Retrying Start over deletes data, so it asks again.
-              onRetry={status === 'error' ? reload : confirmStartOver}
+              onRetry={confirmStartOver}
             />
           )}
           {status === 'ready' && (

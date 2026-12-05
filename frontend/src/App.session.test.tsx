@@ -5,11 +5,13 @@ import App from './App'
 import {
   ApiError,
   approveQuestions,
+  completeInterview,
   draftQuestions,
   endSession,
   getReport,
   getSession,
   saveReview,
+  type Answer,
   type SavedReview,
 } from './api'
 import {
@@ -17,6 +19,9 @@ import {
   example,
   makeAssessment,
   makeReport,
+  Q1,
+  Q2,
+  Q3,
   questions,
 } from './test/fixtures'
 import { freshSession, sessionIn } from './test/session'
@@ -29,6 +34,7 @@ vi.mock('./api', async (importOriginal) => ({
   getAssessment: vi.fn(),
   draftQuestions: vi.fn(),
   approveQuestions: vi.fn(),
+  completeInterview: vi.fn(),
   getReport: vi.fn(),
   saveReview: vi.fn(),
 }))
@@ -189,5 +195,83 @@ describe('App when Start over fails', () => {
     expect(
       screen.queryByRole('button', { name: 'Try again' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('does not show a failure that arrives after the teacher moved on', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockResolvedValue({
+      state: 'interview',
+      revision: 2,
+      questions,
+    })
+    let failDelete: (error: unknown) => void = () => {}
+    vi.mocked(endSession).mockReturnValue(
+      new Promise((_, reject) => (failDelete = reject)),
+    )
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Start over' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Approve and start interview' }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Start interview' }),
+    )
+    await screen.findByRole('heading', { name: 'Assessment interview' })
+
+    await act(async () => failDelete(busy()))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Try again' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('drops a failed reset from the hand-back screen in the report', async () => {
+    const answered = (questionId: string): Answer => ({
+      questionId,
+      status: 'answered',
+      text: 'Answer',
+      answeredAt: '2026-12-04T09:10:00Z',
+    })
+    sessionIn(
+      makeAssessment({
+        state: 'interview',
+        revision: 2,
+        questions,
+        answers: [Q1, Q2, Q3].map(answered),
+      }),
+    )
+    vi.mocked(completeInterview).mockResolvedValue({
+      state: 'review',
+      revision: 3,
+    })
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    vi.mocked(endSession).mockRejectedValue(busy())
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Finish interview' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Start over' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Open teacher review' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
