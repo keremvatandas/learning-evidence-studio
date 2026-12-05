@@ -197,8 +197,10 @@ export default function App() {
     }
   }
 
+  const resetDisabled = resetting || writes > 0
+
   function confirmStartOver() {
-    if (resettingRef.current) return
+    if (resettingRef.current || resetDisabled) return
     if (
       window.confirm(
         'Start over? This deletes the assessment, its answers and decisions from this device.',
@@ -302,7 +304,7 @@ export default function App() {
             <button
               type="button"
               className="button button--secondary"
-              disabled={resetting || writes > 0}
+              disabled={resetDisabled}
               onClick={confirmStartOver}
             >
               Start over
@@ -321,6 +323,7 @@ export default function App() {
           {resetFailure?.screen === screen && (
             <ErrorAlert
               error={resetFailure.error}
+              retryDisabled={resetDisabled}
               // Retrying Start over deletes data, so it asks again.
               onRetry={confirmStartOver}
             />

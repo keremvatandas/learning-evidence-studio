@@ -140,6 +140,40 @@ describe('App after the session was reset elsewhere', () => {
 describe('App when Start over fails', () => {
   const busy = () => new ApiError(503, 'busy', 'The database is busy.')
 
+  it('waits for the decision save before allowing a failed reset to be retried', async () => {
+    sessionIn(makeAssessment({ state: 'review', revision: 3 }))
+    const report = makeReport()
+    vi.mocked(getReport).mockResolvedValue(report)
+    vi.mocked(endSession).mockRejectedValue(busy())
+    let finishSave!: (saved: SavedReview) => void
+    vi.mocked(saveReview).mockImplementation(
+      () => new Promise((resolve) => (finishSave = resolve)),
+    )
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    const goal = await screen.findByRole('article', { name: /^G2/ })
+    const reset = screen.getByRole('button', { name: 'Start over' })
+    await user.click(reset)
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    await user.click(
+      within(goal).getByRole('button', { name: 'Save decision' }),
+    )
+
+    expect(reset).toBeDisabled()
+    expect(retry).toBeDisabled()
+    await user.click(retry)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(endSession).toHaveBeenCalledOnce()
+    const savedGoal = report.goals[1]
+    await act(async () =>
+      finishSave({ goalId: savedGoal.id, ...savedGoal.review }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(endSession).toHaveBeenCalledTimes(2)
+  })
+
   it('asks again before retrying the delete', async () => {
     freshSession()
     vi.mocked(endSession).mockRejectedValueOnce(busy()).mockResolvedValue()
