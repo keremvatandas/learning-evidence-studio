@@ -301,6 +301,8 @@ export default function App() {
   // `visit` counts its changes and never repeats, so a screen that comes back
   // (Back to setup, then the questions again) is a new visit. Start over is
   // offered only in teacher states, so no student screen shows the failure.
+  // The count is adjusted during render, not in an effect: an effect would
+  // let one painted frame show the previous visit's alert.
   const screenKey = [
     generation,
     status,
