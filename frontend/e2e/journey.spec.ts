@@ -158,6 +158,25 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expect(source).toContainText('Referenced lines 3–4')
   await expect(source).toBeInViewport()
 
+  // On paper the number of a referenced line is as dark as its code (on
+  // screen it is lightened for the dark panel).
+  await page.emulateMedia({ media: 'print' })
+  const referenced = source.locator('.is-referenced').first()
+  // The cast stands in for the DOM library, which this file is checked without.
+  const printedColor = (selector: string) =>
+    referenced.locator(selector).evaluate(
+      (element) =>
+        (
+          globalThis as unknown as {
+            getComputedStyle(of: unknown): { color: string }
+          }
+        ).getComputedStyle(element).color,
+    )
+  expect(await printedColor('.source-panel__number')).toBe(
+    await printedColor('code'),
+  )
+  await page.emulateMedia({ media: 'screen' })
+
   // Another device (a fresh context) cannot see this report.
   const session = await page.request.get('/api/session')
   const { assessment } = (await session.json()) as {

@@ -101,4 +101,10 @@
   .source-panel__lines .is-referenced {
     background: none;
   }
+
+  /* The screen rule lightens this number for the dark panel; on paper it
+     must be as dark as the code. The mark on its left edge stays. */
+  .source-panel__lines .is-referenced .source-panel__number {
+    color: var(--color-text);
+  }
 }
