@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -7,9 +7,18 @@ import {
   approveQuestions,
   draftQuestions,
   endSession,
+  getReport,
   getSession,
+  saveReview,
+  type SavedReview,
 } from './api'
-import { drafts, example, makeAssessment } from './test/fixtures'
+import {
+  drafts,
+  example,
+  makeAssessment,
+  makeReport,
+  questions,
+} from './test/fixtures'
 import { freshSession, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
@@ -20,6 +29,8 @@ vi.mock('./api', async (importOriginal) => ({
   getAssessment: vi.fn(),
   draftQuestions: vi.fn(),
   approveQuestions: vi.fn(),
+  getReport: vi.fn(),
+  saveReview: vi.fn(),
 }))
 
 const SESSION_RESET_NOTICE =
@@ -84,5 +95,38 @@ describe('App after the session was reset elsewhere', () => {
     expect(screen.getByText(example.title)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(endSession).toHaveBeenCalledOnce()
+  })
+
+  it('does not reload again for a failure from before the reload', async () => {
+    const review = makeAssessment({ state: 'review', revision: 3, questions })
+    sessionIn(review)
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    const rejects: ((error: unknown) => void)[] = []
+    vi.mocked(saveReview).mockImplementation(
+      () => new Promise<SavedReview>((_, reject) => rejects.push(reject)),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    const card = (name: RegExp) => screen.findByRole('article', { name })
+    const save = { name: 'Save decision' }
+    const g1 = await card(/^G1/)
+    await user.click(within(g1).getByRole('radio', { name: /Sufficient/ }))
+    await user.click(within(g1).getByRole('button', save))
+    await user.click(within(await card(/^G2/)).getByRole('button', save))
+    expect(rejects).toHaveLength(2)
+
+    // Another tab reset the session; the first save fails and the page reloads.
+    sessionIn(review)
+    await act(async () => rejects[0](csrfFailed()))
+    const note = within(await card(/^G1/)).getByRole('textbox', {
+      name: 'Teacher note',
+    })
+    await user.type(note, 'Unsaved note')
+    await act(async () => rejects[1](csrfFailed()))
+
+    expect(note).toBeInTheDocument()
+    expect(note).toHaveValue('Unsaved note')
+    expect(getSession).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(SESSION_RESET_NOTICE)).toBeInTheDocument()
   })
 })

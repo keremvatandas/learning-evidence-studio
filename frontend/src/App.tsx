@@ -141,39 +141,27 @@ export default function App() {
   }
 
   /**
-   * A CSRF rejection means another tab reset the session: nothing of the old
-   * one may survive, so reload everything (which also fetches the new token).
-   * Nothing is resent.
-   */
-  function handleSessionReset(caught: unknown): boolean {
-    if (
-      !(caught instanceof ApiError) ||
-      caught.status !== 403 ||
-      caught.code !== 'csrf_failed'
-    ) {
-      return false
-    }
-    reload()
-    setNotice(SESSION_RESET_NOTICE) // after reload(), which clears the notice
-    return true
-  }
-
-  /**
-   * A conflict is resolved by reading the server's state again, in place:
-   * views that still apply keep their unsaved input, and nothing is resent.
+   * Take over a failure only fresh server state resolves; nothing is resent.
+   * A failure from an action started before the last reload needs nothing
+   * more: that reload already brought the page up to date.
    */
   function handleConflict(caught: unknown): boolean {
-    if (handleSessionReset(caught)) return true
-    if (
-      !(caught instanceof ApiError) ||
-      caught.status !== 409 ||
-      !CONFLICT_CODES.has(caught.code)
-    ) {
-      return false
+    if (!(caught instanceof ApiError)) return false
+    const sessionReset = caught.status === 403 && caught.code === 'csrf_failed'
+    const conflict = caught.status === 409 && CONFLICT_CODES.has(caught.code)
+    if (!sessionReset && !conflict) return false
+    if (generation !== generationRef.current) return true
+    if (sessionReset) {
+      // Another tab reset the session: nothing of the old one may survive, so
+      // reload everything (which also fetches the new token).
+      reload()
+      setNotice(SESSION_RESET_NOTICE) // after reload(), which clears it
+    } else {
+      // In place: views that still apply keep their unsaved input.
+      newGeneration()
+      setNotice(CONFLICT_NOTICE)
+      setAttempt((count) => count + 1)
     }
-    newGeneration()
-    setNotice(CONFLICT_NOTICE)
-    setAttempt((count) => count + 1)
     return true
   }
 
@@ -185,7 +173,7 @@ export default function App() {
       await endSession()
       reload()
     } catch (caught) {
-      if (!handleSessionReset(caught)) setError(caught)
+      if (!handleConflict(caught)) setError(caught)
     } finally {
       resettingRef.current = false
       setResetting(false)
