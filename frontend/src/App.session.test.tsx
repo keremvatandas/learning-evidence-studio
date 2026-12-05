@@ -13,6 +13,7 @@ import {
   saveReview,
   type Answer,
   type SavedReview,
+  type Session,
 } from './api'
 import {
   drafts,
@@ -267,6 +268,72 @@ describe('App when Start over fails', () => {
     expect(
       screen.queryByRole('button', { name: 'Try again' }),
     ).not.toBeInTheDocument()
+  })
+
+  /** Start over fails while the reload after a conflicting approve is held. */
+  async function failResetDuringReload(load: Promise<Session>) {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockRejectedValue(
+      new ApiError(409, 'stale_revision', 'The assessment has changed.'),
+    )
+    vi.mocked(endSession).mockRejectedValue(busy())
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+    await screen.findByRole('heading', { name: 'Review question drafts' })
+    vi.mocked(getSession).mockReturnValue(load)
+    await user.click(
+      screen.getByRole('button', { name: 'Approve and start interview' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Start over' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('busy')
+  }
+
+  it('does not carry a failed reset onto a screen a reload brings up', async () => {
+    // Another tab approved the questions.
+    const interview = makeAssessment({
+      state: 'interview',
+      revision: 2,
+      questions,
+    })
+    let finishLoad: () => void = () => {}
+    await failResetDuringReload(
+      new Promise((resolve) => {
+        finishLoad = () => {
+          sessionIn(interview)
+          resolve({ csrfToken: 't', assessment: { ...interview } })
+        }
+      }),
+    )
+
+    await act(async () => finishLoad())
+
+    expect(
+      await screen.findByRole('heading', { name: 'Assessment interview' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Try again' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not offer to retry a failed reset once the reload fails', async () => {
+    let failLoad: (error: unknown) => void = () => {}
+    await failResetDuringReload(new Promise((_, reject) => (failLoad = reject)))
+
+    await act(async () =>
+      failLoad(new ApiError(0, 'network_error', 'Cannot reach the server.')),
+    )
+
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Cannot reach')
   })
 
   it('drops a failed reset from the hand-back screen in the report', async () => {
