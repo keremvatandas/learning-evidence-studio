@@ -304,6 +304,10 @@ describe('App', () => {
     expect(currentStep()).toHaveTextContent('Evidence report')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    // The report loads after its heading is shown.
+    expect(
+      await screen.findByRole('list', { name: 'Teacher decisions' }),
+    ).toBeInTheDocument()
     expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
   })
 

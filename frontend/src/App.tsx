@@ -1,16 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import {
-  ApiError,
-  endSession,
-  getAssessment,
-  getExample,
-  getSession,
   type Assessment,
   type AssessmentState,
   type Completion,
   type DraftQuestion,
   type Drafts,
-  type Example,
   type InterviewStarted,
 } from './api'
 import { ErrorAlert } from './components/ErrorAlert'
@@ -23,6 +17,7 @@ import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
 import { ActionHostContext } from './useAction'
 import { useLeaveWarning } from './useLeaveWarning'
+import { useSessionLifecycle } from './useSessionLifecycle'
 import './App.css'
 
 /** The step and role follow from the server's state, never from the client. */
@@ -37,41 +32,7 @@ const ROLE: Record<AssessmentState, Role> = {
   review: 'Teacher',
 }
 
-/** 409s that mean the client's picture of the assessment is out of date. */
-const CONFLICT_CODES = new Set([
-  'stale_revision',
-  'invalid_state',
-  'assessment_exists',
-])
-const CONFLICT_NOTICE =
-  'The assessment changed elsewhere, so this page now shows its current state.'
-const SESSION_RESET_NOTICE =
-  'This session was reset elsewhere, so this page now shows the current one.'
-
-interface Start {
-  assessment: Assessment | null
-  example: Example | null
-}
-
-async function loadStart(): Promise<Start> {
-  const session = await getSession()
-  if (session.assessment) {
-    return {
-      assessment: await getAssessment(session.assessment.id),
-      example: null,
-    }
-  }
-  return { assessment: null, example: await getExample() }
-}
-
 export default function App() {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [attempt, setAttempt] = useState(0)
-  // The last attempt whose load settled; until `attempt` has, a load is running.
-  const [settledAttempt, setSettledAttempt] = useState(-1)
-  const [error, setError] = useState<unknown>(null)
-  const [example, setExample] = useState<Example | null>(null)
-  const [assessment, setAssessment] = useState<Assessment | null>(null)
   // Transient: drafts are proposals the server does not store, made for one
   // revision of one assessment (drafting does not change the revision). The
   // teacher edits `questions`; `drafted` is what the server proposed.
@@ -84,178 +45,44 @@ export default function App() {
   } | null>(null)
   // The teacher went back from the questions to the setup; they are kept.
   const [editingSetup, setEditingSetup] = useState(false)
-  // The state the person at the device has entered. A handoff shows while the
-  // server's state differs, however the page got there (a transition, or an
-  // in-place reload after a conflict); a fresh load enters what it finds.
-  const [entered, setEntered] = useState<AssessmentState | null>(null)
-  // Announced after a conflict made the app reload what the server holds.
-  const [notice, setNotice] = useState('')
-  // State-changing actions in flight; Start over waits for them.
-  const [writes, setWrites] = useState(0)
-  const [resetting, setResetting] = useState(false)
-  const resettingRef = useRef(false)
+  const {
+    status,
+    error,
+    example,
+    assessment,
+    setAssessment,
+    entered,
+    enter,
+    notice,
+    generation,
+    loadPending,
+    writing,
+    beginWrite,
+    handleConflict,
+    transition,
+    refresh,
+    reload,
+    resetDisabled,
+    startOver,
+  } = useSessionLifecycle(() => {
+    setProposal(null)
+    setEditingSetup(false)
+  })
   // A failed Start over, with the visit it was started from (see screenKey).
   const [resetFailure, setResetFailure] = useState<{
     visit: number
     error: unknown
   } | null>(null)
-  // Bumped whenever the app reloads; responses from before are ignored.
-  const [generation, setGeneration] = useState(0)
-  const generationRef = useRef(0)
-  // Counts view transitions (see transition()).
-  const transitionsRef = useRef(0)
-
-  useEffect(() => {
-    let active = true
-    // An in-place reload leaves the views usable. A transition applied before
-    // it settles is newer than its result, so the result is dropped.
-    const transitions = transitionsRef.current
-    // Settled even when dropped; a load superseded by a newer attempt is not.
-    const applies = () => {
-      if (!active) return false
-      setSettledAttempt(attempt)
-      return transitions === transitionsRef.current
-    }
-    loadStart().then(
-      (start) => {
-        if (!applies()) return
-        setAssessment(start.assessment)
-        setExample(start.example)
-        // Only a load with nothing entered yet; refresh() keeps what was.
-        setEntered((current) => current ?? start.assessment?.state ?? 'setup')
-        setError(null) // an earlier load may have failed
-        setStatus('ready')
-      },
-      (caught: unknown) => {
-        if (!applies()) return
-        setError(caught)
-        // A screen already shown stays, with its unsaved input; the alert
-        // offers to load again in place. Only an empty page shows the error.
-        setStatus((current) => (current === 'ready' ? current : 'error'))
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [attempt])
-
-  function newGeneration() {
-    generationRef.current += 1
-    setGeneration(generationRef.current)
-  }
-
-  /**
-   * Wrap a view transition, which applies a fresh server response: it does
-   * nothing once the app has reloaded, and it outdates an in-place load that
-   * is still under way.
-   */
-  function transition<A extends unknown[]>(apply: (...args: A) => void) {
-    const owner = generation
-    return (...args: A) => {
-      if (owner !== generationRef.current) return
-      transitionsRef.current += 1
-      apply(...args)
-    }
-  }
-
-  function beginWrite() {
-    setWrites((count) => count + 1)
-    let ended = false
-    return () => {
-      if (ended) return
-      ended = true
-      setWrites((count) => count - 1)
-    }
-  }
-
-  function reload() {
-    newGeneration()
-    setStatus('loading')
-    setError(null)
-    setNotice('')
-    setAssessment(null)
-    setExample(null)
-    setProposal(null)
-    setEditingSetup(false)
-    setEntered(null)
-    setAttempt((count) => count + 1)
-  }
-
-  /**
-   * Take over a failure only fresh server state resolves; nothing is resent.
-   * A failure from an action started before the last reload needs nothing
-   * more: that reload already brought the page up to date.
-   */
-  function handleConflict(caught: unknown): boolean {
-    if (!(caught instanceof ApiError)) return false
-    const sessionReset = caught.status === 403 && caught.code === 'csrf_failed'
-    const conflict = caught.status === 409 && CONFLICT_CODES.has(caught.code)
-    if (!sessionReset && !conflict) return false
-    if (generation !== generationRef.current) return true
-    if (sessionReset) {
-      // Another tab reset the session: nothing of the old one may survive, so
-      // reload everything (which also fetches the new token).
-      reload()
-      setNotice(SESSION_RESET_NOTICE) // after reload(), which clears it
-    } else {
-      refresh()
-      setNotice(CONFLICT_NOTICE)
-    }
-    return true
-  }
-
-  /** Load again in place: views that still apply keep their unsaved input. */
-  function refresh() {
-    newGeneration()
-    setAttempt((count) => count + 1)
-  }
-
-  async function startOver() {
-    if (resettingRef.current) return
-    resettingRef.current = true
-    setResetting(true)
-    const startedOn = visit.number
-    try {
-      await endSession()
-      reload() // even late: the data is gone
-    } catch (caught) {
-      if (!handleConflict(caught)) {
-        setResetFailure({ visit: startedOn, error: caught })
-      }
-    } finally {
-      resettingRef.current = false
-      setResetting(false)
-    }
-  }
-
-  // While a load runs, the client may already hold the token of a session the
-  // page does not show yet: a DELETE then would delete that session. The same
-  // holds after an in-place load failed (`error` set while a screen shows)
-  // until a load succeeds again.
-  const resetDisabled =
-    resetting || writes > 0 || settledAttempt !== attempt || error !== null
 
   function confirmStartOver() {
-    if (resettingRef.current || resetDisabled) return
-    if (
-      window.confirm(
-        'Start over? This deletes the assessment, its answers and decisions from this device.',
-      )
-    ) {
-      void startOver()
-    }
-  }
-
-  function storeSetup(stored: Assessment) {
-    setNotice('')
-    setAssessment(stored)
+    const startedOn = visit.number
+    startOver((caught) => setResetFailure({ visit: startedOn, error: caught }))
   }
 
   function showDrafts(
     created: Pick<Assessment, 'id' | 'revision'>,
     proposed: Drafts,
   ) {
-    setNotice('')
     setEditingSetup(false)
     // Questions already prepared for this revision keep the teacher's edits.
     setProposal((current) =>
@@ -272,12 +99,10 @@ export default function App() {
   }
 
   function startInterview(started: InterviewStarted) {
-    setNotice('')
     setAssessment((current) => current && { ...current, ...started })
   }
 
   function finishInterview(completion: Completion) {
-    setNotice('')
     setAssessment((current) => current && { ...current, ...completion })
   }
 
@@ -344,7 +169,7 @@ export default function App() {
             content={content}
             assessment={assessment}
             discardsQuestions={drafts !== null}
-            onStored={transition(storeSetup)}
+            onStored={transition(setAssessment)}
             onDrafted={transition(showDrafts)}
           />
         )
@@ -356,7 +181,7 @@ export default function App() {
         <HandoffView
           heading="Hand the device to the student"
           action="Start interview"
-          onContinue={() => setEntered(state)}
+          onContinue={() => enter(state)}
         >
           The questions are approved. Pass the device to the student, who starts
           the interview.
@@ -372,7 +197,7 @@ export default function App() {
       <HandoffView
         heading="Hand the device back to your teacher"
         action="Open teacher review"
-        onContinue={() => setEntered(state)}
+        onContinue={() => enter(state)}
       >
         Thank you. Your answers are saved. Pass the device back to your teacher.
       </HandoffView>
@@ -409,7 +234,7 @@ export default function App() {
           {error !== null && (
             <ErrorAlert
               error={error}
-              retryDisabled={settledAttempt !== attempt}
+              retryDisabled={loadPending}
               onRetry={status === 'ready' ? refresh : reload}
             />
           )}
@@ -422,9 +247,7 @@ export default function App() {
             />
           )}
           {status === 'ready' && (
-            <ActionHostContext
-              value={{ beginWrite, handleConflict, writing: writes > 0 }}
-            >
+            <ActionHostContext value={{ beginWrite, handleConflict, writing }}>
               {renderView()}
             </ActionHostContext>
           )}

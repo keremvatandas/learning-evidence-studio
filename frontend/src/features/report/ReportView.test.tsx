@@ -28,9 +28,9 @@ describe('ReportView', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
     ).toHaveFocus()
-    expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
+    // The cards come with the report, which loads after the heading shows.
     expect(
-      screen.getByRole('heading', {
+      await screen.findByRole('heading', {
         level: 2,
         name: 'G1 Explain how a missing reservation is handled.',
       }),
@@ -41,6 +41,7 @@ describe('ReportView', () => {
         name: 'G2 Handle a temporary store failure.',
       }),
     ).toBeInTheDocument()
+    expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
   })
 
   it('summarises every goal decision as text', async () => {

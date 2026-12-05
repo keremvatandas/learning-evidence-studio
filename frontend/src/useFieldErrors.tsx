@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react'
+import { useId, useLayoutEffect } from 'react'
 import { ApiError } from './api'
 import { FieldError } from './components/FieldError'
 
@@ -22,7 +22,8 @@ export function useFieldErrors(
       : null
   const message = error instanceof ApiError ? error.message : null
 
-  useEffect(() => {
+  // In the commit, as ViewHeading does: never shown without focus.
+  useLayoutEffect(() => {
     if (field !== null) document.getElementById(`${ids}-${field}`)?.focus()
   }, [error, field, ids])
 

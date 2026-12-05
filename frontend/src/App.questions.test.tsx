@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -12,7 +12,7 @@ import {
 } from './api'
 import { drafts, makeAssessment, questions } from './test/fixtures'
 import { leaveBlocked } from './test/leave'
-import { freshSession, sessionIn } from './test/session'
+import { freshSession, loadApplied, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -102,7 +102,7 @@ describe('App while the teacher edits the questions', () => {
       screen.getByRole('button', { name: 'Approve and start interview' }),
     )
     await vi.waitFor(() => expect(getAssessment).toHaveBeenCalledTimes(2))
-    await act(async () => {})
+    await loadApplied()
 
     expect(firstPrompt()).toHaveValue('Edited prompt')
   })

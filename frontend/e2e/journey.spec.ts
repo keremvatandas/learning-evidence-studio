@@ -126,6 +126,11 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expect(
     heading(page, 'Hand the device back to your teacher'),
   ).toBeVisible()
+  // A reload while the student holds the device must not open the report.
+  await page.reload()
+  await expect(
+    heading(page, 'Hand the device back to your teacher'),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Open teacher review' }).click()
 
   await expect(heading(page, 'Evidence report')).toBeVisible()
