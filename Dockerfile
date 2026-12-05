@@ -35,6 +35,8 @@ WORKDIR /app
 COPY --from=deps /app/.venv /app/.venv
 COPY --from=ui /ui/dist /app/ui
 COPY backend/studio /app/studio
+# The OpenAPI document takes its title and version from here.
+COPY backend/pyproject.toml /app/pyproject.toml
 USER studio
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

@@ -8,6 +8,7 @@ from flask import Flask, Response, send_from_directory
 
 from studio.db import init_db
 from studio.error_handlers import register_error_handlers
+from studio.openapi import init_app as init_openapi
 from studio.routes import api
 
 SECURITY_HEADERS = {
@@ -54,7 +55,9 @@ def _register_ui(app: Flask, static_dir: str) -> None:
 
 
 def _add_security_headers(response: Response) -> Response:
-    response.headers.update(SECURITY_HEADERS)
+    # Defaults: the API docs set their own, relaxed Content-Security-Policy.
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
     return response
 
 
@@ -76,6 +79,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         os.makedirs(app.instance_path, exist_ok=True)
     init_db(app)
     app.register_blueprint(api)
+    init_openapi(app)
     if app.config["STATIC_DIR"]:
         _register_ui(app, app.config["STATIC_DIR"])
     app.after_request(_add_security_headers)

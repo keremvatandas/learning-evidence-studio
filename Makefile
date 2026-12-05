@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup dev lint typecheck test build check e2e
+.PHONY: help setup dev lint typecheck test build check e2e openapi
 
 help: ## List the available targets
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
@@ -33,3 +33,6 @@ check: lint typecheck test build ## Run every check (CI entry point)
 
 e2e: ## Run the browser journey on fresh servers (ports 8000 and 5173 must be free)
 	cd frontend && npm run test:e2e
+
+openapi: ## Regenerate docs/openapi.json from the API code
+	cd backend && uv run python -c 'from studio.openapi import write_document; write_document()'

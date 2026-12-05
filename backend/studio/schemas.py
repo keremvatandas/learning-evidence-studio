@@ -34,17 +34,29 @@ def _fits_source_limit(value: str) -> str:
     return value
 
 
-Title = Annotated[str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)]
+# The descriptions state for the OpenAPI document what JSON Schema cannot express.
+_NOT_BLANK = Field(description="Not only whitespace.")
+Title = Annotated[
+    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank), _NOT_BLANK
+]
 Filename = Annotated[
-    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)
+    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank), _NOT_BLANK
 ]
 GoalText = Annotated[
-    str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank)
+    str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank), _NOT_BLANK
 ]
-Prompt = Annotated[str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank)]
+Prompt = Annotated[
+    str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank), _NOT_BLANK
+]
 LineNumber = Annotated[int, Field(ge=1)]
 SourceText = Annotated[
-    str, Field(min_length=1), AfterValidator(_fits_source_limit), AfterValidator(_not_blank)
+    str,
+    Field(
+        min_length=1,
+        description="Not only whitespace; at most 32 KiB (32,768 bytes) encoded as UTF-8.",
+    ),
+    AfterValidator(_fits_source_limit),
+    AfterValidator(_not_blank),
 ]
 
 
@@ -123,6 +135,10 @@ class AssessmentIn(RequestModel):
 
 class SetupIn(AssessmentIn):
     revision: int
+
+
+class HealthOut(ApiModel):
+    status: Literal["ok"]
 
 
 class ExampleOut(ApiModel):
@@ -224,7 +240,13 @@ class CompletionOut(ApiModel):
 
 
 class ReviewIn(RequestModel):
-    decision: Decision
+    decision: Annotated[
+        Decision,
+        Field(
+            description="`sufficient` or `follow_up`. `pending` passes the schema but is "
+            "refused with `422` on `decision`: a request cannot record it."
+        ),
+    ]
     note: Annotated[str, Field(max_length=1000)] = ""
     cited_question_ids: list[UUID]
 
@@ -249,10 +271,14 @@ class ReportAssessment(ApiModel):
     revision: int
 
 
+# The report exists only after completion, so these are never null there.
+_ANSWERED_BY_NOW = "Never null in a report: after completion every question has an answer."
+
+
 class CoverageOut(ApiModel):
     question_id: UUID
     factor: Factor
-    status: AnswerStatus | None
+    status: Annotated[AnswerStatus | None, Field(description=_ANSWERED_BY_NOW)]
 
 
 class ReportAnswer(ApiModel):
@@ -268,7 +294,7 @@ class ReportQuestion(ApiModel):
     prompt: str
     line_start: int
     line_end: int
-    answer: ReportAnswer | None
+    answer: Annotated[ReportAnswer | None, Field(description=_ANSWERED_BY_NOW)]
 
 
 class ReportGoal(ApiModel):

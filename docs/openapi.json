@@ -1,0 +1,1838 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Learning Evidence Studio API",
+    "version": "0.1.0",
+    "description": "The JSON API of the studio. Conventions (session, CSRF, revisions, the order of checks and errors) are described in `docs/api.md`."
+  },
+  "servers": [
+    {
+      "url": "/api"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Session",
+      "description": "The anonymous device session and its CSRF token; Start over."
+    },
+    {
+      "name": "Setup",
+      "description": "Creating the assessment, editing it and approving its question set."
+    },
+    {
+      "name": "Interview",
+      "description": "The student's answers and the end of the interview."
+    },
+    {
+      "name": "Report",
+      "description": "The teacher's evidence report and per-goal decisions."
+    },
+    {
+      "name": "Service",
+      "description": "Health and this document."
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "health",
+        "summary": "Report that the API is running.",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": []
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "getOpenapi",
+        "summary": "Return this OpenAPI document.",
+        "description": "The same document is committed as `docs/openapi.json`; Swagger UI for it is at\n`/api/docs`.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": []
+      }
+    },
+    "/session": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "getSession",
+        "summary": "Return the CSRF token and assessment, creating the session on first visit.",
+        "description": "Without a cookie that names a live session, this creates an anonymous session and\nsets the `studio_session` cookie (HttpOnly, SameSite=Strict). `csrfToken` stays the\nsame for the session: send it as `X-CSRF-Token` on every write. `assessment` is\n`null` until the session creates one.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {},
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "endSession",
+        "summary": "Delete the session and everything it owns.",
+        "description": "The cookie is left alone: a delayed response must not expire the cookie of a\nsession created since. The stale cookie names no session, so the next\n`GET /session` starts a new one and replaces it. A second delete answers\n`403 csrf_failed`.",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/example": {
+      "get": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "getExample",
+        "summary": "Return the canonical example package.",
+        "description": "It has the shape of a create body, so it can be sent to\n`PUT /assessments/{assessmentId}` as is.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExampleOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": []
+      }
+    },
+    "/assessments/{assessmentId}": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "putAssessment",
+        "summary": "Create the session's assessment, or return it again on a replay.",
+        "description": "The client picks the id, a random UUID. A new assessment answers `201` in `setup` at\nrevision 1. Repeating the request (same id, same session, valid body) answers `200`\nwith what is stored now, in any state, whatever the body says. An id another session\nholds answers `404`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssessmentIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AssessmentExists"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "getAssessment",
+        "summary": "Return the full assessment.",
+        "description": "Goals and questions (empty before approval) are in position order, answers in the\norder of their question's position.\n\nAllowed in any state.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/setup": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "putSetup",
+        "summary": "Replace the setup of an assessment that has not been approved yet.",
+        "description": "Replaces the title, file name, source text and all goals. The revision goes up by one\nand the goals get new ids, so drafts made earlier no longer apply.\n\nAllowed in state `setup`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/drafts": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "postDrafts",
+        "summary": "Propose questions without storing them.",
+        "description": "The mode is `offline` only when the title, file name and goal texts (in order) equal\nthe example's, and the source text does after CRLF and CR are turned into LF;\n`questions` then holds the example's three questions for this assessment's goals.\nOtherwise the mode is `manual` with no questions: there is no live question\ngeneration, so the client writes them.\n\nAllowed in state `setup`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/interview": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "putInterview",
+        "summary": "Approve the question set and start the interview.",
+        "description": "Stores the questions and moves to `interview` atomically; the response lists them\nwith new ids in request order. The revision is checked after the body's schema, the\nownership of the assessment and its state, and before the question-set rules, so\ndrafts whose goals a setup edit replaced answer `stale_revision`. Those rules then\nanswer `422` with `field`: each `goalId` is a goal of this assessment, `lineEnd` is\nneither before `lineStart` nor beyond the last source line, and every goal has at\nleast one question. Source lines are counted after turning CRLF and CR into LF; a\nfinal newline adds none.\n\nAllowed in state `setup`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/answers/{questionId}": {
+      "put": {
+        "tags": [
+          "Interview"
+        ],
+        "operationId": "putAnswer",
+        "summary": "Store or replace one answer.",
+        "description": "An `answered` answer needs text that is not only whitespace; a `skipped` one carries\nexactly `\"\"` (`422` on `text` otherwise). A question that is not part of the\nassessment answers `404`. The last write wins: answers carry no revision.\n\nAllowed in state `interview`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "questionId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/completion": {
+      "put": {
+        "tags": [
+          "Interview"
+        ],
+        "operationId": "putCompletion",
+        "summary": "End the interview and open the review.",
+        "description": "With `confirmSkipped: true` every unanswered question is recorded as skipped. With\n`false` while questions have no answer, it answers `409 unanswered_questions` and\nchanges nothing.\n\nAllowed in state `interview`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.\n\n`unanswered_questions`: `confirmSkipped` is false while questions have no answer; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/report": {
+      "get": {
+        "tags": [
+          "Report"
+        ],
+        "operationId": "getReport",
+        "summary": "Return the evidence report.",
+        "description": "Goals are in position order. Each carries its questions by position with their\nanswers, the coverage by factor (`knowledge`, `application`, `self_evaluation`), then\nposition, and its review: `pending` with an empty note, no citations and\n`decidedAt: null` until a decision is recorded. Citations are in the order of their\nquestion's position. The report exists only after completion, when every question\nhas an answer (answered or skipped).\n\nAllowed in state `review`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/reviews/{goalId}": {
+      "put": {
+        "tags": [
+          "Report"
+        ],
+        "operationId": "putReview",
+        "summary": "Record the teacher's decision on one goal.",
+        "description": "Replaces the goal's decision and citations; a rejected request changes nothing. These\nrules answer `422` with `field`: the decision is `sufficient` or `follow_up` (not\n`pending`); each cited question belongs to this goal and is cited once; `sufficient`\ncites at least one answered question; `follow_up` cites at least one question and has\na note that is not only whitespace. A goal that is not part of the assessment answers\n`404`. The response lists the citations in the order of their question's position.\n\nAllowed in state `review`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "text": {
+            "maxLength": 4000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text"
+        ],
+        "type": "object"
+      },
+      "AnswerOut": {
+        "additionalProperties": false,
+        "properties": {
+          "questionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "text": {
+            "type": "string"
+          },
+          "answeredAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "questionId",
+          "status",
+          "text",
+          "answeredAt"
+        ],
+        "type": "object"
+      },
+      "AnswerStatus": {
+        "description": "Whether the student answered or skipped a question.",
+        "enum": [
+          "answered",
+          "skipped"
+        ],
+        "type": "string"
+      },
+      "AssessmentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "description": "Not only whitespace.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceFilename": {
+            "description": "Not only whitespace.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceText": {
+            "description": "Not only whitespace; at most 32 KiB (32,768 bytes) encoded as UTF-8.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/GoalIn"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "sourceFilename",
+          "sourceText",
+          "goals"
+        ],
+        "type": "object"
+      },
+      "AssessmentOut": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sourceFilename": {
+            "type": "string"
+          },
+          "sourceText": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/GoalOut"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "type": "array"
+          },
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "sourceFilename",
+          "sourceText",
+          "state",
+          "revision",
+          "createdAt",
+          "goals",
+          "questions",
+          "answers"
+        ],
+        "type": "object"
+      },
+      "AssessmentRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "CompletionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "confirmSkipped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "confirmSkipped"
+        ],
+        "type": "object"
+      },
+      "CompletionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "CoverageOut": {
+        "additionalProperties": false,
+        "properties": {
+          "questionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "factor": {
+            "$ref": "#/components/schemas/Factor"
+          },
+          "status": {
+            "description": "Never null in a report: after completion every question has an answer.",
+            "enum": [
+              "answered",
+              "skipped",
+              null
+            ],
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "questionId",
+          "factor",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Decision": {
+        "description": "The teacher's decision on a goal; pending means no decision is recorded.",
+        "enum": [
+          "sufficient",
+          "follow_up",
+          "pending"
+        ],
+        "type": "string"
+      },
+      "DraftQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "goalId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "factor": {
+            "$ref": "#/components/schemas/Factor"
+          },
+          "prompt": {
+            "description": "Not only whitespace.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "lineStart": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "lineEnd": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "goalId",
+          "factor",
+          "prompt",
+          "lineStart",
+          "lineEnd"
+        ],
+        "type": "object"
+      },
+      "DraftsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "offline"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "DraftsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "offline",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/DraftQuestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "questions"
+        ],
+        "type": "object"
+      },
+      "ExampleOut": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "sourceFilename": {
+            "type": "string"
+          },
+          "sourceText": {
+            "type": "string"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/GoalIn"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "sourceFilename",
+          "sourceText",
+          "goals"
+        ],
+        "type": "object"
+      },
+      "Factor": {
+        "description": "The kind of evidence a question asks for.",
+        "enum": [
+          "knowledge",
+          "application",
+          "self_evaluation"
+        ],
+        "type": "string"
+      },
+      "GoalIn": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "Not only whitespace.",
+            "maxLength": 250,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "GoalOut": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "text"
+        ],
+        "type": "object"
+      },
+      "HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "ok"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "InterviewIn": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/DraftQuestion"
+            },
+            "maxItems": 5,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "questions"
+        ],
+        "type": "object"
+      },
+      "InterviewOut": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "questions"
+        ],
+        "type": "object"
+      },
+      "QuestionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "goalId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "factor": {
+            "$ref": "#/components/schemas/Factor"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "lineStart": {
+            "type": "integer"
+          },
+          "lineEnd": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "goalId",
+          "factor",
+          "prompt",
+          "lineStart",
+          "lineEnd"
+        ],
+        "type": "object"
+      },
+      "ReportAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AnswerStatus"
+          },
+          "text": {
+            "type": "string"
+          },
+          "answeredAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "answeredAt"
+        ],
+        "type": "object"
+      },
+      "ReportAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sourceFilename": {
+            "type": "string"
+          },
+          "sourceText": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "sourceFilename",
+          "sourceText",
+          "state",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ReportGoal": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "coverage": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageOut"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/ReportQuestion"
+            },
+            "type": "array"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReportReview"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "text",
+          "coverage",
+          "questions",
+          "review"
+        ],
+        "type": "object"
+      },
+      "ReportOut": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment": {
+            "$ref": "#/components/schemas/ReportAssessment"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/ReportGoal"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assessment",
+          "goals"
+        ],
+        "type": "object"
+      },
+      "ReportQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "factor": {
+            "$ref": "#/components/schemas/Factor"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "lineStart": {
+            "type": "integer"
+          },
+          "lineEnd": {
+            "type": "integer"
+          },
+          "answer": {
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/AnswerStatus"
+              },
+              "text": {
+                "type": "string"
+              },
+              "answeredAt": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "text",
+              "answeredAt"
+            ],
+            "type": "object",
+            "nullable": true,
+            "description": "Never null in a report: after completion every question has an answer."
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "factor",
+          "prompt",
+          "lineStart",
+          "lineEnd",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "ReportReview": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "note": {
+            "type": "string"
+          },
+          "citedQuestionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "decision",
+          "note",
+          "citedQuestionIds",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "ReviewIn": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
+              }
+            ],
+            "description": "`sufficient` or `follow_up`. `pending` passes the schema but is refused with `422` on `decision`: a request cannot record it."
+          },
+          "note": {
+            "default": "",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "citedQuestionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "decision",
+          "citedQuestionIds"
+        ],
+        "type": "object"
+      },
+      "ReviewOut": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "note": {
+            "type": "string"
+          },
+          "citedQuestionIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "goalId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "note",
+          "citedQuestionIds",
+          "decidedAt",
+          "goalId"
+        ],
+        "type": "object"
+      },
+      "SessionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "csrfToken": {
+            "type": "string"
+          },
+          "assessment": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/State"
+              },
+              "revision": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "revision"
+            ],
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "required": [
+          "csrfToken",
+          "assessment"
+        ],
+        "type": "object"
+      },
+      "SetupIn": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "description": "Not only whitespace.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceFilename": {
+            "description": "Not only whitespace.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceText": {
+            "description": "Not only whitespace; at most 32 KiB (32,768 bytes) encoded as UTF-8.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/GoalIn"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title",
+          "sourceFilename",
+          "sourceText",
+          "goals",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "description": "Where an assessment is in its lifecycle.",
+        "enum": [
+          "setup",
+          "interview",
+          "review"
+        ],
+        "type": "string"
+      },
+      "Error": {
+        "type": "object",
+        "description": "Every error body. `code` is the contract; `message` is for people.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "`bad_request`: The body is not valid JSON.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "CsrfFailed": {
+        "description": "`csrf_failed`: A write without a live session or the matching `X-CSRF-Token`; also a create or Start over whose session was deleted meanwhile.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "`not_found`: A path id is not a UUID, does not exist, or belongs to another session; a read without a session answers this too.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidState": {
+        "description": "`invalid_state`: The assessment's state does not allow the request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "StaleRevision": {
+        "description": "`stale_revision`: The request's `revision` is not the stored one; nothing changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AssessmentExists": {
+        "description": "`assessment_exists`: The session already has an assessment with another id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnansweredQuestions": {
+        "description": "`unanswered_questions`: `confirmSkipped` is false while questions have no answer; nothing changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RequestEntityTooLarge": {
+        "description": "`request_entity_too_large`: The body is larger than 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "`validation_error`: A value breaks a schema or domain rule; `field` is the dotted path of the first invalid value (absent when the whole body has the wrong shape).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "`internal_error`: Unexpected; details are logged on the server only.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Busy": {
+        "description": "`busy`: SQLite reported the database busy or locked; it waits up to its busy timeout (5 s by default) before it does. Only those two errors are mapped. Writes meet it while another write holds the lock; reads rarely, as WAL lets them run beside a writer. Retry.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "studio_session"
+      },
+      "csrfToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token"
+      }
+    }
+  }
+}
