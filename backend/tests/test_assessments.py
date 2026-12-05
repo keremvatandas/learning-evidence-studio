@@ -189,6 +189,23 @@ def test_blank_title_and_oversized_source_are_rejected(
     assert (big.status_code, big.get_json()["field"]) == (422, "sourceText")
 
 
+@pytest.mark.parametrize("field", ["title", "sourceText"])
+def test_whitespace_only_text_is_rejected_and_nothing_is_stored(
+    app: Flask, client: FlaskClient, csrf: dict[str, str], field: str
+) -> None:
+    response = client.put(
+        f"/api/assessments/{uuid4()}", json=_payload(**{field: " \n\t "}), headers=csrf
+    )
+
+    assert response.status_code == 422
+    assert response.get_json() == {
+        "code": "validation_error",
+        "message": "Enter some text, not only spaces.",
+        "field": field,
+    }
+    assert _assessment_count(app) == 0
+
+
 def test_client_cannot_send_a_state(client: FlaskClient, csrf: dict[str, str]) -> None:
     response = client.put(
         f"/api/assessments/{uuid4()}", json=_payload(state="review"), headers=csrf

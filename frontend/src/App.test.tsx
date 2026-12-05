@@ -16,6 +16,7 @@ import {
   type Answer,
   type Drafts,
 } from './api'
+import { readEntered } from './enteredStorage'
 import {
   ASSESSMENT_ID,
   drafts,
@@ -161,7 +162,8 @@ describe('App', () => {
       }),
     ).toHaveFocus()
     expect(currentStep()).toHaveTextContent('Assessment interview')
-    expect(screen.getByText('Student')).toBeInTheDocument()
+    // The teacher still holds the device.
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Start over' }),
     ).not.toBeInTheDocument()
@@ -171,6 +173,7 @@ describe('App', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Assessment interview' }),
     ).toHaveFocus()
+    expect(screen.getByText('Student')).toBeInTheDocument()
     const order = [createAssessment, draftQuestions, approveQuestions].map(
       (fn) => vi.mocked(fn).mock.invocationCallOrder.at(-1),
     )
@@ -218,6 +221,22 @@ describe('App', () => {
     expect(endSession).toHaveBeenCalledOnce()
     expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
     expect(screen.queryByDisplayValue('Stored title')).not.toBeInTheDocument()
+  })
+
+  it('forgets the remembered step once starting over succeeds', async () => {
+    sessionIn(makeAssessment({ title: 'Stored title' }))
+    vi.mocked(endSession).mockResolvedValue()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByDisplayValue('Stored title')
+    expect(readEntered(ASSESSMENT_ID)).toBe('setup')
+
+    freshSession()
+    await user.click(screen.getByRole('button', { name: 'Start over' }))
+
+    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
+    expect(readEntered(ASSESSMENT_ID)).toBeNull()
   })
 
   it('keeps everything when starting over is cancelled', async () => {
@@ -280,7 +299,8 @@ describe('App', () => {
       }),
     ).toHaveFocus()
     expect(currentStep()).toHaveTextContent('Evidence report')
-    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    // The student still holds the device.
+    expect(screen.getByText('Student')).toBeInTheDocument()
 
     vi.mocked(getReport).mockResolvedValue(makeReport())
     await user.click(
@@ -290,6 +310,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
     ).toHaveFocus()
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
   })
 
   it('opens the report as the teacher in step 03 after a reload', async () => {
@@ -340,7 +361,7 @@ describe('App', () => {
         name: 'Hand the device to the student',
       }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Student')).toBeInTheDocument()
+    expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(currentStep()).toHaveTextContent('Assessment interview')
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -371,7 +392,7 @@ describe('App', () => {
         name: 'Hand the device back to your teacher',
       }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Teacher')).toBeInTheDocument()
+    expect(screen.getByText('Student')).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(saveAnswer).toHaveBeenCalledOnce()
   })

@@ -108,6 +108,16 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expect(page.getByText('Referenced lines 3–4')).toBeVisible()
   await expectAccessible(page)
   const answer = page.getByRole('textbox', { name: 'Your answer' })
+  // In one column the student reads the code before the question.
+  const desktop = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  // The hint closes the source column; the form holds the prompt and answer.
+  const [code, question] = await Promise.all([
+    page.getByText('Read the code before answering.').boundingBox(),
+    page.getByRole('form').boundingBox(),
+  ])
+  expect(code && question && code.y + code.height <= question.y).toBe(true)
+  if (desktop) await page.setViewportSize(desktop)
   await answer.fill(Q1_ANSWER)
   await page.getByRole('button', { name: 'Save and continue' }).click()
 

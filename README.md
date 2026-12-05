@@ -27,9 +27,9 @@ The app runs on one device that changes hands twice.
 Between the steps a handoff screen asks for the device to be passed on before
 the next person's screen opens. It is a reminder, not access control: the
 session is supervised. The browser remembers which step was last opened, so
-reloading a handoff screen normally shows it again. It does not hold once another
-tab of the same browser has moved on, when the browser's storage is cleared or
-unavailable, or in another browser.
+reloading a handoff screen normally shows it again. It does not hold once
+another tab of the same browser has moved on, when the browser's storage is
+cleared or unavailable, or in another browser.
 
 A decision has to be backed by what the student actually wrote:
 
@@ -114,9 +114,17 @@ compose.yaml       one container, data in a named volume
 ```
 
 The server is the authority on the assessment's state (`setup` → `interview` →
-`review`); the active step and role in the UI follow from it. Writes that
-change the state carry a revision, and a stale one answers `409` and changes
-nothing.
+`review`); the active step and role in the UI follow from it, except that a
+handoff screen names the person still holding the device. Writes that change
+the state carry a revision, and a stale one answers `409` and changes nothing.
+
+### Documentation
+
+- [docs/architecture.md](docs/architecture.md): how the system is built and
+  why, from one request end to end to the trade-offs.
+- [docs/api.md](docs/api.md): the HTTP API reference.
+- [docs/api-example.md](docs/api-example.md): one assessment through the API
+  with `curl`, with recorded responses.
 
 ## Configuration
 
@@ -154,7 +162,8 @@ it to `.env` to override the defaults.
   the browser until they are approved; a reload before that loses them (the
   page asks first).
 - Input is limited in size: source text up to 32 KiB (UTF-8), an answer up to
-  4000 characters, a whole request up to 64 KiB.
+  4000 characters, a request body up to 64 KiB where the API reads one (GET
+  and DELETE bodies are not read, so not checked).
 - Exercised with SQLite only. The browser journey runs in Playwright's builds
   of Chromium, Firefox and WebKit, not in real Safari or mobile browsers. Not
   exercised: PostgreSQL, a real screen reader, a real printout.

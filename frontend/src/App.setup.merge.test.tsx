@@ -103,7 +103,7 @@ describe('App while the teacher edits the setup', () => {
     expect(screen.getByRole('textbox', { name: 'Source text' })).toHaveValue(
       theirs,
     )
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     await user.click(screen.getByRole('button', review))
 
     expect(saveSetup).toHaveBeenLastCalledWith(ASSESSMENT_ID, 2, {
@@ -146,7 +146,7 @@ describe('App while the teacher edits the setup', () => {
     expect(screen.getByRole('textbox', { name: 'Source text' })).toHaveValue(
       theirs,
     )
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     await user.click(screen.getByRole('button', review))
 
     // The form now matches what is stored: nothing to save, only drafts.
@@ -199,7 +199,7 @@ describe('App while the teacher edits the setup', () => {
       expect(screen.getByRole('textbox', { name: 'Source text' })).toHaveValue(
         theirs,
       )
-      expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+      expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
       await user.click(screen.getByRole('button', review))
       expect(saveSetup).toHaveBeenLastCalledWith(ASSESSMENT_ID, 2, {
         ...example,
@@ -217,7 +217,7 @@ describe('App while the teacher edits the setup', () => {
       expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
         example.title,
       )
-      expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+      expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
       expect(saveSetup).not.toHaveBeenCalled()
     })
 
@@ -256,13 +256,13 @@ describe('App while the teacher edits the setup', () => {
       await retryAndReload(user, stored)
 
       const title = screen.getByRole('group', {
-        name: 'Title was also changed in another tab or window.',
+        name: 'A different title is saved.',
       })
       expect(within(title).getByText('B')).toBeInTheDocument()
       // The attempts disagree on the file name too, so its base is unknown:
       // the form's b.py against the stored a.py is a choice, not a guess.
       const storedName = screen.getByRole('group', {
-        name: 'File name was also changed in another tab or window.',
+        name: 'A different file name is saved.',
       })
       expect(within(storedName).getByText('a.py')).toBeInTheDocument()
       expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('C')
@@ -270,7 +270,7 @@ describe('App while the teacher edits the setup', () => {
       expect(saveSetup).not.toHaveBeenCalled()
 
       for (const notice of screen.getAllByRole('group', {
-        name: /also changed/,
+        name: /saved\.$/,
       })) {
         await user.click(
           within(notice).getByRole('button', { name: 'Keep mine' }),

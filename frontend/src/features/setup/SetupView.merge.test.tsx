@@ -44,10 +44,7 @@ function renderInShell() {
   return { user: userEvent.setup(), onDrafted }
 }
 
-const notice = (label: string) =>
-  screen.getByRole('group', {
-    name: `${label} also changed in another tab or window.`,
-  })
+const notice = (name: string) => screen.getByRole('group', { name })
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -89,11 +86,12 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     await user.type(field('Title'), 'Mine')
     storeElsewhere(stored({ ...example, title: 'Theirs' }, { revision: 2 }))
 
-    const title = notice('Title was')
+    const title = notice('A different title is saved.')
+    // The submit button is disabled now; the choice is where focus goes.
+    expect(title).toHaveFocus()
     expect(within(title).getByText('Theirs')).toBeInTheDocument()
     expect(field('Title')).toHaveValue('Mine')
-    const status =
-      'Title was also changed elsewhere. Choose which version to keep.'
+    const status = 'Choose which version to keep: Title.'
     expect(screen.getByRole('status')).toHaveTextContent(status)
     expect(screen.getByRole('button', review)).toBeDisabled()
     expect(screen.getByRole('button', review)).toHaveAccessibleDescription(
@@ -104,7 +102,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
 
     expect(field('Title')).toHaveValue(kept)
     expect(field('Title')).toHaveFocus()
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(screen.getByRole('button', review)).toBeEnabled()
   })
@@ -122,9 +120,55 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     )
 
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Title and Source text were also changed elsewhere. Choose which version to keep.',
+      'Choose which version to keep: Title and Source text.',
     )
-    expect(notice('Source text was')).toBeInTheDocument()
+    expect(notice('A different source text is saved.')).toBeInTheDocument()
+    expect(notice('A different title is saved.')).toHaveFocus()
+
+    // Settling one choice returns to its field, not to the next notice.
+    await user.click(
+      within(notice('A different title is saved.')).getByRole('button', {
+        name: 'Keep mine',
+      }),
+    )
+    expect(field('Title')).toHaveFocus()
+  })
+
+  it('moves focus to the notice again when a later merge still needs a choice', async () => {
+    const { user, storeElsewhere } = renderSetup(stored(example))
+
+    await user.clear(field('Title'))
+    await user.type(field('Title'), 'Mine')
+    storeElsewhere(stored({ ...example, title: 'Theirs' }, { revision: 2 }))
+    await user.click(field('Title'))
+    storeElsewhere(stored({ ...example, title: 'Newer' }, { revision: 3 }))
+
+    const title = notice('A different title is saved.')
+    expect(within(title).getByText('Newer')).toBeInTheDocument()
+    expect(title).toHaveFocus()
+  })
+
+  it('keeps focus in a field typed in while a choice is open', async () => {
+    const { user, storeElsewhere } = renderSetup(stored(example))
+
+    await user.type(field('Title'), '!')
+    storeElsewhere(stored({ ...example, title: 'Theirs' }, { revision: 2 }))
+    await user.type(field('Source text'), '!')
+
+    expect(field('Source text')).toHaveFocus()
+    expect(field('Source text')).toHaveValue(`${example.sourceText}!`)
+  })
+
+  it('leaves focus where it is after a merge with nothing to choose', async () => {
+    const { user, storeElsewhere } = renderSetup(stored(example))
+
+    await user.type(field('Title'), '!')
+    storeElsewhere(
+      stored({ ...example, sourceText: 'print(1)\n' }, { revision: 2 }),
+    )
+
+    expect(field('Source text')).toHaveValue('print(1)\n')
+    expect(field('Title')).toHaveFocus()
   })
 
   it.each([
@@ -138,7 +182,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     const theirs = [example.goals[0], { text: 'Theirs' }, { text: 'Third' }]
     storeElsewhere(stored({ ...example, goals: theirs }, { revision: 2 }))
 
-    const goals = notice('Learning goals were')
+    const goals = notice('Different learning goals are saved.')
     expect(within(goals).getByText(/G3 · Third/)).toBeInTheDocument()
     expect(field('G1')).toHaveValue('Mine')
     expect(field('G2')).toHaveValue(example.goals[1].text)
@@ -160,11 +204,11 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     await user.clear(field('Title'))
     await user.type(field('Title'), 'Mine')
     storeElsewhere(stored({ ...example, title: 'Theirs' }, { revision: 2 }))
-    expect(notice('Title was')).toBeInTheDocument()
+    expect(notice('A different title is saved.')).toBeInTheDocument()
     // The other tab then saves the title this tab typed.
     storeElsewhere(stored({ ...example, title: 'Mine' }, { revision: 3 }))
 
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     expect(screen.queryByText('Theirs')).toBeNull()
     expect(field('Title')).toHaveValue('Mine')
     expect(screen.getByRole('button', review)).toBeEnabled()
@@ -188,7 +232,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
 
     expect(field('Title')).toHaveValue('Mine')
     expect(field('Source text')).toHaveValue('print(1)\n')
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
   })
 
   it('ignores a stored setup older than the one it took in', async () => {
@@ -200,7 +244,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     storeElsewhere(stored({ ...example, title: 'Older' }, { revision: 2 }))
 
     expect(field('Title')).toHaveValue(`${example.title}!`)
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
   })
 
   it('raises no notice for its own saves, even a replayed create', async () => {
@@ -225,7 +269,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
     await user.type(field('Title'), 'Second')
     await user.click(screen.getByRole('button', review))
     // The replayed create is in; its edit is still on its way.
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     await act(async () =>
       finishSave(stored({ ...example, title: 'Second' }, { revision: 2 })),
     )
@@ -241,7 +285,7 @@ describe('SetupView when the stored setup changed elsewhere', () => {
       title: 'Second!',
     })
     expect(field('Title')).toHaveValue('Second!')
-    expect(screen.queryByRole('group', { name: /also changed/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: /saved\.$/ })).toBeNull()
     expect(screen.getByRole('button', review)).toBeEnabled()
   })
 })

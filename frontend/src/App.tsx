@@ -20,7 +20,10 @@ import { useLeaveWarning } from './useLeaveWarning'
 import { useSessionLifecycle } from './useSessionLifecycle'
 import './App.css'
 
-/** The step and role follow from the server's state, never from the client. */
+/**
+ * The step and role follow from the server's state, never from the client;
+ * only the role band names the person who still holds the device on a handoff.
+ */
 const STEP: Record<AssessmentState, Step> = {
   setup: 1,
   interview: 2,
@@ -224,7 +227,9 @@ export default function App() {
           )}
         </div>
       </header>
-      {status === 'ready' && <RoleBand current={role} />}
+      {status === 'ready' && (
+        <RoleBand current={handoff && entered ? ROLE[entered] : role} />
+      )}
       <div className="app-page">
         {status === 'ready' && <StepBar current={STEP[state]} />}
         <main className="app-main">

@@ -39,7 +39,8 @@ USER studio
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
-# One process because per-session quota state will live in process memory; raise workers only with shared state.
+# One worker with 8 threads is a deployment choice, enough for a supervised single-device
+# session. More workers would not add write throughput: SQLite serialises writers anyway.
 CMD ["gunicorn", "--workers", "1", "--worker-class", "gthread", "--threads", "8", \
      "--bind", "0.0.0.0:8000", "--no-control-socket", "--access-logfile", "-", \
      "studio.app:create_app()"]
