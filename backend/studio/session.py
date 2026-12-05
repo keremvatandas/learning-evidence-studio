@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Connection, delete, insert, select
 
+from studio.errors import ApiError
 from studio.tables import session as session_table
 
 
@@ -50,6 +51,18 @@ def load_session(conn: Connection, token: str | None) -> Session | None:
 def delete_session(conn: Connection, session_id: str) -> None:
     """Delete a session; foreign keys cascade to everything it owns."""
     conn.execute(delete(session_table).where(session_table.c.id == session_id))
+
+
+def csrf_failed() -> ApiError:
+    """Return the error for a write without a live session and its CSRF token."""
+    return ApiError(403, "csrf_failed", "Missing or invalid CSRF token.")
+
+
+def lock_session(conn: Connection, session_id: str) -> None:
+    """Lock the session row for a write; raise `csrf_failed` if it was deleted meanwhile."""
+    query = select(session_table.c.id).where(session_table.c.id == session_id)
+    if conn.execute(query.with_for_update()).first() is None:
+        raise csrf_failed()
 
 
 def csrf_matches(session: Session | None, header: str | None) -> bool:

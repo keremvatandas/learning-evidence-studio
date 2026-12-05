@@ -5,11 +5,15 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
-from studio.db import read_transaction
+from studio.assessments import create_assessment
+from studio.db import read_transaction, write_transaction
+from studio.errors import ApiError
+from studio.schemas import AssessmentIn
 from studio.tables import assessment
 from tests.conftest import approve_example, create_example, start_session
 
@@ -132,6 +136,16 @@ def test_other_session_cannot_see_or_claim_the_assessment(
         assert response.status_code == 404
         assert response.get_json()["code"] == "not_found"
     assert _assessment_count(app) == 1
+
+
+def test_create_for_a_deleted_session_is_rejected_like_a_stale_token(app: Flask) -> None:
+    data = AssessmentIn.model_validate(_payload())
+
+    with app.app_context(), write_transaction() as conn, pytest.raises(ApiError) as caught:
+        create_assessment(conn, "deleted-session", uuid4(), data)
+
+    assert (caught.value.status, caught.value.code) == (403, "csrf_failed")
+    assert _assessment_count(app) == 0
 
 
 def test_read_without_session_is_not_found(app: Flask, client: FlaskClient) -> None:

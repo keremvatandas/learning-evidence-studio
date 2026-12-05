@@ -9,7 +9,6 @@ from pydantic import BaseModel, ValidationError
 from studio import assessments, examples, interview, questions, report
 from studio.db import read_transaction, write_transaction
 from studio.error_handlers import API_PREFIX
-from studio.errors import ApiError
 from studio.schemas import (
     AnswerIn,
     AssessmentIn,
@@ -22,7 +21,14 @@ from studio.schemas import (
     SessionOut,
     to_api_error,
 )
-from studio.session import Session, create_session, csrf_matches, delete_session, load_session
+from studio.session import (
+    Session,
+    create_session,
+    csrf_failed,
+    csrf_matches,
+    delete_session,
+    load_session,
+)
 
 COOKIE_NAME = "studio_session"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -37,7 +43,7 @@ def _load_session() -> None:
     if request.method not in _SAFE_METHODS and not csrf_matches(
         g.studio_session, request.headers.get("X-CSRF-Token")
     ):
-        raise ApiError(403, "csrf_failed", "Missing or invalid CSRF token.")
+        raise csrf_failed()
 
 
 def _current_session() -> Session | None:

@@ -5,16 +5,21 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import sqlalchemy
-from flask import Flask
+from flask import Flask, g
 from flask.testing import FlaskClient
-from sqlalchemy import event
+from pydantic import BaseModel
+from sqlalchemy import event, func, select
 from werkzeug.test import TestResponse
 
-from studio import assessments, rules
+from studio import assessments, routes, rules
 from studio.app import create_app
+from studio.db import read_transaction, write_transaction
+from studio.session import delete_session
+from studio.tables import assessment
 from tests.conftest import approve_example, create_example, review_example, start_session
 
 FIRST = "first-request"
@@ -239,6 +244,31 @@ def test_concurrent_identical_creates_both_get_the_record(
 
     assert sorted([first.status_code, second.status_code]) == [200, 201]
     assert first.get_json() == second.get_json()
+
+
+def test_create_after_its_session_is_reset_is_a_csrf_failure(
+    app: Flask, client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Start over in another tab deletes the session after this request has loaded it."""
+    example = client.get("/api/example").get_json()
+    real_parse = routes._parse
+
+    def reset_then_parse[M: BaseModel](model: type[M]) -> M:
+        with write_transaction() as conn:
+            delete_session(conn, g.studio_session.id)
+        return real_parse(model)
+
+    monkeypatch.setattr(routes, "_parse", reset_then_parse)
+
+    response = client.put(f"/api/assessments/{uuid4()}", json=example, headers=csrf)
+
+    assert response.status_code == 403
+    assert response.get_json() == {
+        "code": "csrf_failed",
+        "message": "Missing or invalid CSRF token.",
+    }
+    with app.app_context(), read_transaction() as conn:
+        assert conn.execute(select(func.count()).select_from(assessment)).scalar_one() == 0
 
 
 @pytest.mark.parametrize(

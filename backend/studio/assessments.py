@@ -17,6 +17,7 @@ from studio.schemas import (
     GoalOut,
     QuestionOut,
 )
+from studio.session import lock_session
 from studio.tables import answer, assessment, goal, question
 
 
@@ -128,6 +129,7 @@ def create_assessment(
     conn: Connection, session_id: str, assessment_id: UUID, data: AssessmentIn
 ) -> tuple[AssessmentOut, bool]:
     """Create the session's assessment; a replay returns the stored one. True if created."""
+    lock_session(conn, session_id)  # Start over may have deleted it since the request began
     stored = _stored(conn, session_id, assessment_id)
     if stored is not None:
         return stored, False
