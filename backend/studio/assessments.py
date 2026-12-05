@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, Row, insert, or_, select, update
+from sqlalchemy import Connection, Row, delete, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from studio.errors import ApiError
@@ -16,6 +16,7 @@ from studio.schemas import (
     AssessmentRef,
     GoalOut,
     QuestionOut,
+    SetupIn,
 )
 from studio.session import lock_session
 from studio.tables import answer, assessment, goal, question
@@ -154,6 +155,11 @@ def create_assessment(
         if stored is None:
             raise
         return stored, False
+    _insert_goals(conn, assessment_id, data)
+    return get_assessment(conn, session_id, assessment_id), True
+
+
+def _insert_goals(conn: Connection, assessment_id: UUID, data: AssessmentIn) -> None:
     conn.execute(
         insert(goal),
         [
@@ -161,7 +167,6 @@ def create_assessment(
             for index, item in enumerate(data.goals, start=1)
         ],
     )
-    return get_assessment(conn, session_id, assessment_id), True
 
 
 def get_assessment(conn: Connection, session_id: str, assessment_id: UUID) -> AssessmentOut:
@@ -184,3 +189,33 @@ def get_assessment(conn: Connection, session_id: str, assessment_id: UUID) -> As
         questions=list_questions(conn, assessment_id),
         answers=list_answers(conn, assessment_id),
     )
+
+
+def edit_setup(
+    conn: Connection, session_id: str, assessment_id: UUID, data: SetupIn
+) -> AssessmentOut:
+    """Replace the title, submission and goals while in setup; return the stored result.
+
+    No question exists in setup, so the goals are replaced with new ids. Drafts made
+    for the old revision stop applying because the revision changes.
+    """
+    load_assessment(conn, session_id, assessment_id, Action.EDIT, lock=True)
+    result = conn.execute(
+        update(assessment)
+        .where(
+            assessment.c.id == assessment_id,
+            assessment.c.revision == data.revision,
+            assessment.c.state == State.SETUP,
+        )
+        .values(
+            title=data.title,
+            source_filename=data.source_filename,
+            source_text=data.source_text,
+            revision=assessment.c.revision + 1,
+        )
+    )
+    if result.rowcount == 0:
+        raise _stale()
+    conn.execute(delete(goal).where(goal.c.assessment_id == assessment_id))
+    _insert_goals(conn, assessment_id, data)
+    return get_assessment(conn, session_id, assessment_id)

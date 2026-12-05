@@ -7,6 +7,7 @@ import {
   type SavedReview,
 } from '../../api'
 import { ErrorAlert } from '../../components/ErrorAlert'
+import { FieldError } from '../../components/FieldError'
 import { useAction } from '../../useAction'
 import { DECISION_LABELS, FACTOR_LABELS, questionLabel } from '../../labels'
 import './DecisionForm.css'
@@ -162,14 +163,6 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
       </div>
     </form>
   )
-}
-
-function FieldError({ id, message }: { id: string; message: string | null }) {
-  return message ? (
-    <p id={id} className="field-error" role="alert">
-      {message}
-    </p>
-  ) : null
 }
 
 /** The control a 422 belongs to, e.g. "citedQuestionIds.0" → the citations. */

@@ -325,3 +325,50 @@ def test_create_that_loses_a_race_to_the_unique_constraint(
     else:
         assert response.get_json()["code"] == code
     assert client.get("/api/session").get_json()["assessment"]["id"] == created["id"]
+
+
+@pytest.mark.parametrize("first", ["edit", "approve"])
+def test_edit_and_approval_of_one_revision_store_exactly_one(
+    app: Flask,
+    client: FlaskClient,
+    csrf: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+) -> None:
+    created = create_example(client, csrf)
+    url = f"/api/assessments/{created['id']}"
+    questions = client.post(
+        f"{url}/drafts", json={"revision": 1, "mode": "offline"}, headers=csrf
+    ).get_json()["questions"]
+    example = client.get("/api/example").get_json()
+    pause = Pause()
+    # Both requests pause just before their conditional update, holding the write lock.
+    monkeypatch.setattr("studio.assessments.update", pause.before(sqlalchemy.update))
+    other = same_device(app, client)
+    requests = {
+        "edit": lambda: client.put(
+            f"{url}/setup", json={"revision": 1, **example, "title": "Edited"}, headers=csrf
+        ),
+        "approve": lambda: other.put(
+            f"{url}/interview", json={"revision": 1, "questions": questions}, headers=csrf
+        ),
+    }
+    second = "approve" if first == "edit" else "edit"
+
+    winner, loser = race(pause, requests[first], requests[second])
+
+    assert winner.status_code == 200
+    assert loser.status_code == 409
+    stored = client.get(url).get_json()
+    if first == "edit":
+        assert loser.get_json()["code"] == "stale_revision"
+        assert (stored["state"], stored["revision"], stored["title"]) == ("setup", 2, "Edited")
+        assert stored["questions"] == []
+    else:
+        assert loser.get_json()["code"] == "invalid_state"
+        assert (stored["state"], stored["revision"], stored["title"]) == (
+            "interview",
+            2,
+            created["title"],
+        )
+        assert stored["goals"] == created["goals"]

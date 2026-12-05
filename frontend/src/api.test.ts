@@ -10,6 +10,7 @@ import {
   getSession,
   saveAnswer,
   saveReview,
+  saveSetup,
 } from './api'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -254,6 +255,24 @@ describe('write endpoints', () => {
       url: `/api/assessments/${ID}`,
       method: 'PUT',
       body: input,
+    })
+  })
+
+  it('replaces the setup at the revision the client saw', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}))
+    const input = {
+      title: 'T',
+      sourceFilename: 'a.py',
+      sourceText: 'x\n',
+      goals: [{ text: 'G' }],
+    }
+
+    await saveSetup(ID, 4, input)
+
+    expect(lastRequest()).toEqual({
+      url: `/api/assessments/${ID}/setup`,
+      method: 'PUT',
+      body: { revision: 4, ...input },
     })
   })
 

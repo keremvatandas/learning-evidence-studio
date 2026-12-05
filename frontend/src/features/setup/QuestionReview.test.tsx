@@ -1,8 +1,21 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, approveQuestions } from '../../api'
-import { drafts, makeAssessment, questions } from '../../test/fixtures'
+import {
+  ApiError,
+  approveQuestions,
+  type DraftQuestion,
+  type InterviewStarted,
+} from '../../api'
+import {
+  drafts,
+  example,
+  G1,
+  G2,
+  makeAssessment,
+  questions,
+} from '../../test/fixtures'
 import { QuestionReview } from './QuestionReview'
 
 vi.mock('../../api', async (importOriginal) => ({
@@ -11,38 +24,176 @@ vi.mock('../../api', async (importOriginal) => ({
 }))
 
 const assessment = makeAssessment({ revision: 2 })
+const approve = { name: 'Approve and start interview' }
+const started: InterviewStarted = {
+  state: 'interview',
+  revision: 3,
+  questions,
+}
+
+/** Holds the questions like the app shell does. */
+function renderReview(
+  initial: DraftQuestion[] = drafts,
+  mode: 'offline' | 'manual' = 'offline',
+) {
+  const onApproved = vi.fn()
+  const onBack = vi.fn()
+  function Shell() {
+    const [current, setCurrent] = useState(initial)
+    return (
+      <QuestionReview
+        assessment={assessment}
+        mode={mode}
+        questions={current}
+        onChange={setCurrent}
+        onApproved={onApproved}
+        onBack={onBack}
+      />
+    )
+  }
+  render(<Shell />)
+  return { user: userEvent.setup(), onApproved, onBack }
+}
+
+const card = (label: string) => screen.getByRole('group', { name: label })
+const control = (label: string, name: string) =>
+  within(card(label)).getByRole(
+    name === 'Question'
+      ? 'textbox'
+      : name.endsWith('line')
+        ? 'spinbutton'
+        : 'combobox',
+    { name },
+  )
 
 beforeEach(() => {
   vi.resetAllMocks()
 })
 
 describe('QuestionReview', () => {
-  it('lists each draft with its factor, goal and source lines', () => {
-    render(
-      <QuestionReview
-        assessment={assessment}
-        drafts={drafts}
-        onApproved={vi.fn()}
-      />,
-    )
+  it('shows each draft as an editable card', () => {
+    renderReview()
 
     const list = screen.getByRole('list', { name: 'Question drafts' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(3)
-    expect(items[0]).toHaveTextContent(
-      'Q1Why does a missing reservation return 404?Knowledge · G1 · Source lines 3–4',
-    )
-    expect(items[2]).toHaveTextContent('Self-evaluation · G2 · Source line 2')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    expect(control('Q1', 'Learning goal')).toHaveValue(G1)
+    expect(
+      within(control('Q1', 'Learning goal')).getByRole('option', {
+        name: `G1 · ${example.goals[0].text}`,
+      }),
+    ).toBeInTheDocument()
+    expect(control('Q3', 'Factor')).toHaveValue('self_evaluation')
+    expect(control('Q1', 'Question')).toHaveValue(drafts[0].prompt)
+    expect(control('Q1', 'Question')).toHaveAttribute('maxLength', '500')
+    expect(control('Q1', 'First line')).toHaveValue(3)
+    expect(control('Q1', 'Last line')).toHaveValue(4)
+    expect(control('Q1', 'Last line')).toHaveAttribute('max', '5')
+    expect(control('Q1', 'First line')).toHaveAttribute('min', '1')
   })
 
-  it('counts the questions per learning goal', () => {
-    render(
-      <QuestionReview
-        assessment={assessment}
-        drafts={drafts}
-        onApproved={vi.fn()}
-      />,
+  it('approves exactly what is on screen', async () => {
+    vi.mocked(approveQuestions).mockResolvedValue(started)
+    const { user, onApproved } = renderReview()
+
+    await user.selectOptions(control('Q2', 'Learning goal'), G1)
+    await user.selectOptions(control('Q2', 'Factor'), 'Self-evaluation')
+    await user.clear(control('Q2', 'Question'))
+    await user.type(control('Q2', 'Question'), 'What would you retry?')
+    await user.clear(control('Q2', 'First line'))
+    await user.type(control('Q2', 'First line'), '1')
+    await user.clear(control('Q2', 'Last line'))
+    await user.type(control('Q2', 'Last line'), '5')
+    await user.click(screen.getByRole('button', approve))
+
+    expect(approveQuestions).toHaveBeenCalledWith(assessment.id, 2, [
+      drafts[0],
+      {
+        goalId: G1,
+        factor: 'self_evaluation',
+        prompt: 'What would you retry?',
+        lineStart: 1,
+        lineEnd: 5,
+      },
+      drafts[2],
+    ])
+    expect(onApproved).toHaveBeenCalledWith(started)
+  })
+
+  it('adds questions up to five, focusing each new one', async () => {
+    const { user } = renderReview()
+    const add = { name: 'Add question' }
+
+    await user.click(screen.getByRole('button', add))
+    expect(control('Q4', 'Question')).toHaveFocus()
+    expect(control('Q4', 'Question')).toHaveValue('')
+    expect(control('Q4', 'Factor')).toHaveValue('knowledge')
+    expect(control('Q4', 'First line')).toHaveValue(1)
+    expect(control('Q4', 'Last line')).toHaveValue(1)
+    await user.click(screen.getByRole('button', add))
+
+    expect(control('Q5', 'Question')).toHaveFocus()
+    expect(screen.queryByRole('button', add)).not.toBeInTheDocument()
+  })
+
+  it('gives an added question the first goal without one', async () => {
+    const { user } = renderReview([drafts[1]])
+
+    await user.click(screen.getByRole('button', { name: 'Add question' }))
+    await user.click(screen.getByRole('button', { name: 'Add question' }))
+
+    expect(control('Q2', 'Learning goal')).toHaveValue(G1)
+    expect(control('Q3', 'Learning goal')).toHaveValue(G1)
+  })
+
+  it('moves focus to a neighbour, or to Add question, on removal', async () => {
+    const { user } = renderReview()
+
+    await user.click(screen.getByRole('button', { name: 'Remove Q2' }))
+    expect(control('Q2', 'Question')).toHaveValue(drafts[2].prompt)
+    expect(control('Q2', 'Question')).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Remove Q2' }))
+    expect(control('Q1', 'Question')).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Remove Q1' }))
+    expect(screen.getByRole('button', { name: 'Add question' })).toHaveFocus()
+  })
+
+  it.each([
+    [
+      'too few questions and a goal without one',
+      [drafts[1], drafts[2]],
+      'Add 1 more question. G1 has no question yet.',
+    ],
+    [
+      'a goal without a question',
+      [drafts[0], drafts[0], drafts[0]],
+      'G2 has no question yet.',
+    ],
+    [
+      'too many questions',
+      [...drafts, ...drafts],
+      'Remove 1 question (5 at most).',
+    ],
+  ])('blocks approval for %s', (_, set, reason) => {
+    renderReview(set)
+
+    expect(screen.getByText(reason)).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', approve)).toBeDisabled()
+    expect(screen.getByRole('button', approve)).toHaveAccessibleDescription(
+      reason,
     )
+  })
+
+  it('allows approval once the set is complete', () => {
+    renderReview()
+
+    expect(screen.getByText('Ready to approve.')).toBeInTheDocument()
+    expect(screen.getByRole('button', approve)).toBeEnabled()
+  })
+
+  it('lists the factors per goal and marks a goal without questions', () => {
+    renderReview([drafts[1], drafts[2]])
 
     const coverage = screen.getByRole('list', { name: 'Goal coverage' })
     expect(
@@ -50,74 +201,150 @@ describe('QuestionReview', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([
-      'G1Explain how a missing reservation is handled.1 question',
-      'G2Handle a temporary store failure.2 questions',
+      `G1${example.goals[0].text}No question yet`,
+      `G2${example.goals[1].text}2 questions · Application, Self-evaluation`,
     ])
   })
 
-  it('approves the drafts at the current revision', async () => {
-    const started = { state: 'interview' as const, revision: 3, questions }
-    vi.mocked(approveQuestions).mockResolvedValue(started)
-    const onApproved = vi.fn()
-    const user = userEvent.setup()
-    render(
-      <QuestionReview
-        assessment={assessment}
-        drafts={drafts}
-        onApproved={onApproved}
-      />,
-    )
+  it('highlights the source lines of the question being edited', async () => {
+    const { user } = renderReview()
 
-    await user.click(
-      screen.getByRole('button', { name: 'Approve and start interview' }),
-    )
+    await user.click(control('Q1', 'Question'))
 
-    expect(approveQuestions).toHaveBeenCalledWith(assessment.id, 2, drafts)
-    expect(onApproved).toHaveBeenCalledWith(started)
+    expect(screen.getByText('Referenced lines 3–4')).toBeInTheDocument()
+  })
+
+  it('shows a rejected field under its control and focuses it', async () => {
+    vi.mocked(approveQuestions).mockRejectedValue(
+      new ApiError(
+        422,
+        'validation_error',
+        'The range goes beyond the source.',
+        'questions.1.lineEnd',
+      ),
+    )
+    const { user } = renderReview()
+
+    await user.click(screen.getByRole('button', approve))
+
+    const lastLine = control('Q2', 'Last line')
+    expect(lastLine).toHaveFocus()
+    expect(lastLine).toHaveAttribute('aria-invalid', 'true')
+    expect(lastLine).toHaveAccessibleDescription(
+      'The range goes beyond the source.',
+    )
+    expect(control('Q1', 'Last line')).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  it('shows a rejection of the whole set by the approval status', async () => {
+    vi.mocked(approveQuestions).mockRejectedValue(
+      new ApiError(
+        422,
+        'validation_error',
+        'Every goal needs at least one question.',
+        'questions',
+      ),
+    )
+    const { user } = renderReview()
+
+    await user.click(screen.getByRole('button', approve))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Every goal needs at least one question.',
+    )
+    expect(screen.getByRole('button', approve)).toHaveAccessibleDescription(
+      /Every goal needs at least one question\./,
+    )
+  })
+
+  it('locks the questions while approving', async () => {
+    vi.mocked(approveQuestions).mockReturnValue(new Promise(() => {}))
+    const { user } = renderReview()
+
+    await user.click(screen.getByRole('button', approve))
+
+    expect(control('Q1', 'Question')).toHaveAttribute('readonly')
+    expect(control('Q1', 'First line')).toHaveAttribute('readonly')
+    expect(control('Q1', 'Learning goal')).toBeDisabled()
+    expect(control('Q1', 'Factor')).toBeDisabled()
+    for (const name of ['Remove Q1', 'Add question', 'Back to setup']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+    expect(screen.getByText('Starting the interview…')).toBeInTheDocument()
   })
 
   it('shows a failed approval and approves on retry', async () => {
-    const started = { state: 'interview' as const, revision: 3, questions }
     vi.mocked(approveQuestions)
       .mockRejectedValueOnce(
         new ApiError(0, 'network_error', 'Cannot reach the server.'),
       )
       .mockResolvedValueOnce(started)
-    const onApproved = vi.fn()
-    const user = userEvent.setup()
-    render(
-      <QuestionReview
-        assessment={assessment}
-        drafts={drafts}
-        onApproved={onApproved}
-      />,
-    )
+    const { user, onApproved } = renderReview()
 
-    await user.click(
-      screen.getByRole('button', { name: 'Approve and start interview' }),
-    )
+    await user.click(screen.getByRole('button', approve))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Cannot reach the server.',
     )
-    expect(onApproved).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
 
     expect(onApproved).toHaveBeenCalledWith(started)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('explains when no drafts are available', () => {
-    render(
-      <QuestionReview
-        assessment={assessment}
-        drafts={[]}
-        onApproved={vi.fn()}
-      />,
-    )
+  it('leads from an empty manual set to an approved one', async () => {
+    vi.mocked(approveQuestions).mockResolvedValue(started)
+    const { user, onApproved } = renderReview([], 'manual')
 
-    expect(screen.getByText(/No question drafts/)).toBeInTheDocument()
+    expect(screen.getByText('Own questions needed')).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Approve and start interview' }),
-    ).not.toBeInTheDocument()
+      screen.getByText(/this assignment needs its own questions/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/not available yet/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Add 3 more questions. G1 and G2 have no question yet.'),
+    ).toBeInTheDocument()
+    for (const prompt of ['Why 404?', 'What would you retry?', 'Why?']) {
+      await user.click(screen.getByRole('button', { name: 'Add question' }))
+      await user.keyboard(prompt)
+    }
+    await user.click(screen.getByRole('button', approve))
+
+    expect(approveQuestions).toHaveBeenCalledWith(assessment.id, 2, [
+      {
+        goalId: G1,
+        factor: 'knowledge',
+        prompt: 'Why 404?',
+        lineStart: 1,
+        lineEnd: 1,
+      },
+      {
+        goalId: G2,
+        factor: 'knowledge',
+        prompt: 'What would you retry?',
+        lineStart: 1,
+        lineEnd: 1,
+      },
+      {
+        goalId: G1,
+        factor: 'knowledge',
+        prompt: 'Why?',
+        lineStart: 1,
+        lineEnd: 1,
+      },
+    ])
+    await act(async () => {})
+    expect(onApproved).toHaveBeenCalledWith(started)
+  })
+
+  it('goes back to the setup, but not while approving', async () => {
+    vi.mocked(approveQuestions).mockReturnValue(new Promise(() => {}))
+    const { user, onBack } = renderReview()
+    const back = screen.getByRole('button', { name: 'Back to setup' })
+
+    await user.click(back)
+    expect(onBack).toHaveBeenCalledOnce()
+
+    await user.click(screen.getByRole('button', approve))
+    expect(back).toBeDisabled()
   })
 })

@@ -95,24 +95,90 @@ def test_stale_approval_changes_nothing(client: FlaskClient, csrf: dict[str, str
     assert client.get(_url(created)).get_json() == created
 
 
+def test_an_edited_set_of_three_starts_the_interview(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    created = create_example(client, csrf)
+    q1, q2, q3 = _drafts(client, csrf, created).get_json()["questions"]
+    added = q1 | {"factor": "application", "prompt": "Change line 4.", "lineStart": 4}
+    edited = [q2 | {"prompt": "What would you retry?"}, q3, added]  # four, Q1 removed
+
+    response = client.put(
+        _url(created, "/interview"), json={"revision": 1, "questions": edited}, headers=csrf
+    )
+
+    assert response.status_code == 200
+    stored = client.get(_url(created)).get_json()
+    assert stored["state"] == "interview"
+    assert [
+        (q["position"], q["goalId"], q["factor"], q["prompt"], q["lineStart"], q["lineEnd"])
+        for q in stored["questions"]
+    ] == [
+        (i, q["goalId"], q["factor"], q["prompt"], q["lineStart"], q["lineEnd"])
+        for i, q in enumerate(edited, start=1)
+    ]
+
+
+def test_hand_written_questions_start_an_edited_assignment(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    example = client.get("/api/example").get_json()
+    created = client.put(
+        f"/api/assessments/{uuid4()}", json=example | {"title": "My own lesson"}, headers=csrf
+    ).get_json()
+    assert _drafts(client, csrf, created).get_json() == {"mode": "manual", "questions": []}
+    g1, g2 = (goal["id"] for goal in created["goals"])
+    written = [
+        {"goalId": g1, "factor": "knowledge", "prompt": "Why 404?", "lineStart": 3, "lineEnd": 4},
+        {"goalId": g2, "factor": "application", "prompt": "Retry?", "lineStart": 2, "lineEnd": 2},
+        {
+            "goalId": g2,
+            "factor": "self_evaluation",
+            "prompt": "Test?",
+            "lineStart": 1,
+            "lineEnd": 5,
+        },
+    ]
+
+    response = client.put(
+        _url(created, "/interview"), json={"revision": 1, "questions": written}, headers=csrf
+    )
+
+    assert (response.status_code, response.get_json()["state"]) == (200, "interview")
+
+
 def test_invalid_question_sets_are_rejected(client: FlaskClient, csrf: dict[str, str]) -> None:
     created = create_example(client, csrf)
     questions = _drafts(client, csrf, created).get_json()["questions"]
+    q1, q2, q3 = questions
     cases = [
-        ([questions[0] | {"goalId": str(uuid4())}, *questions[1:]], "questions.0.goalId"),
-        ([questions[1], questions[1], questions[2]], "questions"),
-        ([questions[0] | {"lineEnd": 6}, *questions[1:]], "questions.0.lineEnd"),
-        ([questions[0] | {"factor": "opinion"}, *questions[1:]], "questions.0.factor"),
-        (questions[:2], "questions"),
+        ([q1 | {"goalId": str(uuid4())}, q2, q3], "questions.0.goalId", None),
+        ([q2, q2, q3], "questions", "Every goal needs at least one question."),
+        ([q1 | {"lineEnd": 6}, q2, q3], "questions.0.lineEnd", "The range goes beyond the source."),
+        ([q1 | {"lineStart": 0}, q2, q3], "questions.0.lineStart", "Use 1 or more."),
+        ([q1 | {"lineStart": None}, q2, q3], "questions.0.lineStart", "Enter a whole number."),
+        ([q1, q2 | {"lineEnd": 2.5}, q3], "questions.1.lineEnd", "Enter a whole number."),
+        ([q1, q2 | {"factor": "opinion"}, q3], "questions.1.factor", None),
+        (
+            [q1, q2 | {"prompt": "   "}, q3],
+            "questions.1.prompt",
+            "Enter some text, not only spaces.",
+        ),
+        ([q1, q2, q3 | {"prompt": "x" * 501}], "questions.2.prompt", "Use at most 500 characters."),
+        ([q1, q2], "questions", "Add at least 3 questions."),
+        ([q1, q2, q3, q1, q2, q3], "questions", "Keep at most 5 questions."),
     ]
 
-    for submitted, field in cases:
+    for submitted, field, message in cases:
         response = client.put(
             _url(created, "/interview"),
             json={"revision": 1, "questions": submitted},
             headers=csrf,
         )
-        assert (response.status_code, response.get_json().get("field")) == (422, field)
+        body = response.get_json()
+        assert (response.status_code, body.get("field")) == (422, field)
+        if message is not None:
+            assert body["message"] == message
     assert client.get(_url(created)).get_json() == created
 
 

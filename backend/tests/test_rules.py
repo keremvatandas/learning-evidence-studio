@@ -24,7 +24,7 @@ from studio.rules import (
 )
 
 EXPECTED_ACTIONS = {
-    State.SETUP: {Action.CREATE, Action.READ, Action.DRAFT, Action.APPROVE},
+    State.SETUP: {Action.CREATE, Action.READ, Action.EDIT, Action.DRAFT, Action.APPROVE},
     State.INTERVIEW: {Action.READ, Action.ANSWER, Action.COMPLETE},
     State.REVIEW: {Action.READ, Action.REPORT, Action.REVIEW},
 }

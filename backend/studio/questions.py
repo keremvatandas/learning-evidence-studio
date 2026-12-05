@@ -39,6 +39,9 @@ def approve_questions(
 ) -> InterviewOut:
     """Store the approved question set and start the interview, atomically."""
     row = load_assessment(conn, session_id, assessment_id, Action.APPROVE, lock=True)
+    # Drafts for an older revision may cite goals a setup edit has replaced: report the
+    # stale revision, not their goal ids.
+    check_revision(row, data.revision)
     drafts = [
         Draft(q.goal_id, q.factor, q.prompt, q.line_start, q.line_end) for q in data.questions
     ]

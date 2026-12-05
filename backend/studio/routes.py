@@ -19,6 +19,7 @@ from studio.schemas import (
     InterviewIn,
     ReviewIn,
     SessionOut,
+    SetupIn,
     to_api_error,
 )
 from studio.session import (
@@ -145,6 +146,15 @@ def get_assessment(assessment_id: UUID) -> ResponseReturnValue:
     session_id = _session_id()
     with read_transaction() as conn:
         return _json(assessments.get_assessment(conn, session_id, assessment_id))
+
+
+@api.put("/assessments/<uuid:assessment_id>/setup")
+def put_setup(assessment_id: UUID) -> ResponseReturnValue:
+    """Replace the setup of an assessment that has not been approved yet."""
+    session_id = _session_id()
+    data = _parse(SetupIn)
+    with write_transaction() as conn:
+        return _json(assessments.edit_setup(conn, session_id, assessment_id, data))
 
 
 @api.post("/assessments/<uuid:assessment_id>/drafts")
