@@ -41,3 +41,82 @@
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-border);
 }
+
+.question-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.question-card__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--color-surface-muted);
+  border: 0;
+  border-radius: var(--radius);
+}
+
+.question-card__label {
+  float: left; /* keeps the legend inside the grid box */
+  grid-column: 1 / -1;
+  padding: 0;
+  color: var(--color-primary);
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+}
+
+.question-card__field--prompt {
+  grid-column: 1 / -1;
+}
+
+.question-card__select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.question-card__remove {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+@media (max-width: 759px) {
+  .question-card__field--goalId,
+  .question-card__field--factor {
+    grid-column: 1 / -1;
+  }
+}
+
+.approval-status {
+  margin: var(--space-3) 0 0;
+  font-weight: 700;
+}
+
+.review-aside {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Beside the questions, the source and coverage stay in view while the
+   teacher edits further down; taller than the window, they scroll inside. */
+@media (min-width: 760px) {
+  .review-aside {
+    position: sticky;
+    top: var(--space-3);
+    max-height: calc(100vh - 2 * var(--space-3));
+    overflow-y: auto;
+  }
+}
+
+.coverage-list__missing {
+  margin: 0;
+  color: var(--color-error);
+  font-weight: 700;
+}

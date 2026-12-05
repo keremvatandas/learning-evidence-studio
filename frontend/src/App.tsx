@@ -9,6 +9,7 @@ import {
   type AssessmentState,
   type Completion,
   type DraftQuestion,
+  type Drafts,
   type Example,
   type InterviewStarted,
 } from './api'
@@ -21,6 +22,7 @@ import { ReportView } from './features/report/ReportView'
 import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
 import { ActionHostContext } from './useAction'
+import { useLeaveWarning } from './useLeaveWarning'
 import './App.css'
 
 /** The step and role follow from the server's state, never from the client. */
@@ -71,12 +73,17 @@ export default function App() {
   const [example, setExample] = useState<Example | null>(null)
   const [assessment, setAssessment] = useState<Assessment | null>(null)
   // Transient: drafts are proposals the server does not store, made for one
-  // revision of one assessment (drafting does not change the revision).
+  // revision of one assessment (drafting does not change the revision). The
+  // teacher edits `questions`; `drafted` is what the server proposed.
   const [proposal, setProposal] = useState<{
     id: string
     revision: number
-    drafts: DraftQuestion[]
+    mode: Drafts['mode']
+    drafted: DraftQuestion[]
+    questions: DraftQuestion[]
   } | null>(null)
+  // The teacher went back from the questions to the setup; they are kept.
+  const [editingSetup, setEditingSetup] = useState(false)
   // Transient: a handoff shows only right after its transition, never on reload.
   const [handoff, setHandoff] = useState(false)
   // Announced after a conflict made the app reload what the server holds.
@@ -85,9 +92,9 @@ export default function App() {
   const [writes, setWrites] = useState(0)
   const [resetting, setResetting] = useState(false)
   const resettingRef = useRef(false)
-  // A failed Start over, with the screen it was started from (see screenKey).
+  // A failed Start over, with the visit it was started from (see screenKey).
   const [resetFailure, setResetFailure] = useState<{
-    screen: string
+    visit: number
     error: unknown
   } | null>(null)
   // Bumped whenever the app reloads; responses from before are ignored.
@@ -119,7 +126,9 @@ export default function App() {
       (caught: unknown) => {
         if (!applies()) return
         setError(caught)
-        setStatus('error')
+        // A screen already shown stays, with its unsaved input; the alert
+        // offers to load again in place. Only an empty page shows the error.
+        setStatus((current) => (current === 'ready' ? current : 'error'))
       },
     )
     return () => {
@@ -164,6 +173,7 @@ export default function App() {
     setAssessment(null)
     setExample(null)
     setProposal(null)
+    setEditingSetup(false)
     setHandoff(false)
     setAttempt((count) => count + 1)
   }
@@ -185,25 +195,29 @@ export default function App() {
       reload()
       setNotice(SESSION_RESET_NOTICE) // after reload(), which clears it
     } else {
-      // In place: views that still apply keep their unsaved input.
-      newGeneration()
+      refresh()
       setNotice(CONFLICT_NOTICE)
-      setAttempt((count) => count + 1)
     }
     return true
+  }
+
+  /** Load again in place: views that still apply keep their unsaved input. */
+  function refresh() {
+    newGeneration()
+    setAttempt((count) => count + 1)
   }
 
   async function startOver() {
     if (resettingRef.current) return
     resettingRef.current = true
     setResetting(true)
-    const startedOn = screenKey
+    const startedOn = visit.number
     try {
       await endSession()
       reload() // even late: the data is gone
     } catch (caught) {
       if (!handleConflict(caught)) {
-        setResetFailure({ screen: startedOn, error: caught })
+        setResetFailure({ visit: startedOn, error: caught })
       }
     } finally {
       resettingRef.current = false
@@ -212,8 +226,11 @@ export default function App() {
   }
 
   // While a load runs, the client may already hold the token of a session the
-  // page does not show yet: a DELETE then would delete that session.
-  const resetDisabled = resetting || writes > 0 || settledAttempt !== attempt
+  // page does not show yet: a DELETE then would delete that session. The same
+  // holds after an in-place load failed (`error` set while a screen shows)
+  // until a load succeeds again.
+  const resetDisabled =
+    resetting || writes > 0 || settledAttempt !== attempt || error !== null
 
   function confirmStartOver() {
     if (resettingRef.current || resetDisabled) return
@@ -226,14 +243,29 @@ export default function App() {
     }
   }
 
-  function showDrafts(created: Assessment, proposed: DraftQuestion[]) {
+  function storeSetup(stored: Assessment) {
     setNotice('')
-    setAssessment(created)
-    setProposal({
-      id: created.id,
-      revision: created.revision,
-      drafts: proposed,
-    })
+    setAssessment(stored)
+  }
+
+  function showDrafts(
+    created: Pick<Assessment, 'id' | 'revision'>,
+    proposed: Drafts,
+  ) {
+    setNotice('')
+    setEditingSetup(false)
+    // Questions already prepared for this revision keep the teacher's edits.
+    setProposal((current) =>
+      current?.id === created.id && current.revision === created.revision
+        ? current
+        : {
+            id: created.id,
+            revision: created.revision,
+            mode: proposed.mode,
+            drafted: proposed.questions,
+            questions: proposed.questions,
+          },
+    )
   }
 
   function startInterview(started: InterviewStarted) {
@@ -255,39 +287,49 @@ export default function App() {
   const drafts =
     proposal !== null &&
     assessment?.id === proposal.id &&
-    assessment.revision === proposal.revision
-      ? proposal.drafts
+    assessment.revision === proposal.revision &&
+    state === 'setup'
+      ? proposal
       : null
-  // What the shell shows. A failed Start over is shown only while this equals
-  // the key from its click. Start over is offered only in a teacher state and
-  // the state is part of the key, so a student screen never shows the failure.
-  // Two parts are guards on that destructive retry that no current ordering
-  // reaches; keep them anyway:
-  // - `status` in the key: a load could only fail under a recorded failure if
-  //   Start over could be clicked while that load ran, and it is disabled then.
-  // - dropping the failure for good below: the key does not recur within one
-  //   generation (transitions only move forward and an older load is dropped
-  //   after any of them), so hiding alone would already do.
+  const reviewing = drafts !== null && !editingSetup
+  // Edited or added questions are lost if the page is left before approval.
+  useLeaveWarning(
+    drafts !== null && !sameQuestions(drafts.drafted, drafts.questions),
+  )
+  // A failed Start over shows only on the visit it was clicked on. `screenKey`
+  // is derived from what the shell shows, so no change of screen is missed;
+  // `visit` counts its changes and never repeats, so a screen that comes back
+  // (Back to setup, then the questions again) is a new visit. Start over is
+  // offered only in teacher states, so no student screen shows the failure.
+  // The count is adjusted during render, not in an effect: an effect would
+  // let one painted frame show the previous visit's alert.
   const screenKey = [
     generation,
     status,
     assessment?.id ?? '',
     state,
     handoff,
-    drafts !== null,
+    reviewing,
   ].join(':')
-  if (resetFailure !== null && resetFailure.screen !== screenKey) {
-    setResetFailure(null)
+  const [visit, setVisit] = useState({ key: screenKey, number: 0 })
+  if (visit.key !== screenKey) {
+    setVisit({ key: screenKey, number: visit.number + 1 })
   }
 
   function renderView() {
     if (state === 'setup') {
-      if (assessment && drafts) {
+      if (assessment && drafts && reviewing) {
         return (
           <QuestionReview
             assessment={assessment}
-            drafts={drafts}
+            mode={drafts.mode}
+            questions={drafts.questions}
+            onChange={(questions) =>
+              setProposal((current) => current && { ...current, questions })
+            }
             onApproved={transition(startInterview)}
+            // The setup form opens fresh, showing the stored assessment.
+            onBack={() => setEditingSetup(true)}
           />
         )
       }
@@ -297,9 +339,9 @@ export default function App() {
           <SetupView
             content={content}
             assessment={assessment}
-            onDrafted={transition((created, proposed) =>
-              showDrafts(created, proposed.questions),
-            )}
+            discardsQuestions={drafts !== null}
+            onStored={transition(storeSetup)}
+            onDrafted={transition(showDrafts)}
           />
         )
       )
@@ -359,8 +401,14 @@ export default function App() {
           <p role="status" className="live-status">
             {status === 'loading' ? 'Loading…' : notice}
           </p>
-          {error !== null && <ErrorAlert error={error} onRetry={reload} />}
-          {resetFailure?.screen === screenKey && (
+          {error !== null && (
+            <ErrorAlert
+              error={error}
+              retryDisabled={settledAttempt !== attempt}
+              onRetry={status === 'ready' ? refresh : reload}
+            />
+          )}
+          {resetFailure?.visit === visit.number && (
             <ErrorAlert
               error={resetFailure.error}
               retryDisabled={resetDisabled}
@@ -378,5 +426,19 @@ export default function App() {
         </main>
       </div>
     </>
+  )
+}
+
+function sameQuestions(a: DraftQuestion[], b: DraftQuestion[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (q, i) =>
+        q.goalId === b[i].goalId &&
+        q.factor === b[i].factor &&
+        q.prompt === b[i].prompt &&
+        q.lineStart === b[i].lineStart &&
+        q.lineEnd === b[i].lineEnd,
+    )
   )
 }

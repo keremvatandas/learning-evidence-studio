@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
+  ApiError,
   createAssessment,
   draftQuestions,
+  saveSetup,
   type Assessment,
   type AssessmentInput,
   type Drafts,
@@ -11,30 +14,247 @@ import { SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
 import { goalLabel } from '../../labels'
 import { useAction } from '../../useAction'
+import { useFieldErrors } from '../../useFieldErrors'
+import { useLeaveWarning } from '../../useLeaveWarning'
+import {
+  mergeSetup,
+  sameSetup,
+  SETUP_FIELDS,
+  setupInput,
+  type SetupField,
+  unsettledFields,
+} from './mergeSetup'
 import './SetupView.css'
 
+const MAX_GOALS = 3
+const FIELDS = new Set(['title', 'sourceFilename', 'sourceText'])
+const FIELD_LABELS: Record<SetupField, string> = {
+  title: 'Title',
+  sourceFilename: 'File name',
+  sourceText: 'Source text',
+  goals: 'Learning goals',
+}
+const LIST = new Intl.ListFormat('en', { type: 'conjunction' })
+
 interface Props {
-  /** What to show: the example package or the stored assessment. */
+  /**
+   * The form's first values: the example package or the stored assessment.
+   * Later changes are ignored; a newer `assessment` is merged in instead, so
+   * an in-place reload keeps what was typed.
+   */
   content: AssessmentInput
   /** The stored assessment, or null when it has not been created yet. */
   assessment: Assessment | null
-  onDrafted: (assessment: Assessment, drafts: Drafts) => void
+  /** True when questions prepared for the stored setup would be discarded. */
+  discardsQuestions?: boolean
+  /** The assessment as stored by a create or a setup save, right away. */
+  onStored: (assessment: Assessment) => void
+  /** Drafts for the stored revision of the assessment. */
+  onDrafted: (
+    drafted: Pick<Assessment, 'id' | 'revision'>,
+    drafts: Drafts,
+  ) => void
 }
 
-export function SetupView({ content, assessment, onDrafted }: Props) {
-  // One id per setup: a retried create replays the same request.
+export function SetupView({
+  content,
+  assessment,
+  discardsQuestions = false,
+  onStored,
+  onDrafted,
+}: Props) {
+  // One id per setup: a retried create reuses it, even with other content,
+  // so the server answers a replay with what it stored under that id.
   const [assessmentId] = useState(() => crypto.randomUUID())
-  const { run, pending: busy, error } = useAction()
+  // The setups this form sent to create that may be what was stored: a create
+  // whose answer was lost may have stored any of them. Recognises a replay as
+  // its own, and holds the possible bases of a merge when the store holds
+  // this form's create.
+  const [createdFrom, setCreatedFrom] = useState<AssessmentInput[]>([])
+  const [initial] = useState(() => setupInput(content))
+  const [form, setForm] = useState(initial)
+  const [step, setStep] = useState('')
+  // The stored assessment the form last took in. What a newer one changed
+  // since was changed in another tab or window; the form's own saves are
+  // recorded in submit, so they never count as such a change.
+  const [seen, setSeen] = useState(assessment)
+  // Fields changed both here and elsewhere, with the stored value, until the
+  // teacher chooses which version to keep.
+  const [conflicts, setConflicts] = useState<Partial<AssessmentInput>>({})
+  const conflicted = SETUP_FIELDS.filter((field) => field in conflicts)
+  // Adjusted during render, not in an effect, so no frame shows a form that
+  // would save over the newer setup. An older one (a load that raced a save
+  // of this form) changes nothing.
+  if (
+    assessment !== null &&
+    (seen === null ||
+      assessment.id !== seen.id ||
+      assessment.revision > seen.revision)
+  ) {
+    // Nothing taken in yet: the store started from a setup this form sent if
+    // it holds this form's create, else (another tab created it) from
+    // `initial`. Where those setups disagree the base is unknown, so a field
+    // that differs there is left to the teacher.
+    const sent =
+      assessment.id === assessmentId && createdFrom.length > 0
+        ? createdFrom
+        : [initial]
+    const merge =
+      seen === null
+        ? mergeSetup(sent[0], form, assessment, [
+            ...conflicted,
+            ...unsettledFields(sent),
+          ])
+        : mergeSetup(seen, form, assessment, conflicted)
+    setSeen(assessment)
+    setForm(merge.merged)
+    // Replaced, not added to: an open choice must offer what is stored now.
+    setConflicts(merge.conflicts)
+  }
+  const { run, pending: busy, error, clearError } = useAction()
+  const fields = useFieldErrors(
+    error,
+    (field) =>
+      FIELDS.has(field) ||
+      Number(/^goals\.(\d+)\.text$/.exec(field)?.[1]) < form.goals.length,
+  )
+  useLeaveWarning(!sameSetup(assessment ?? initial, form))
 
-  function reviewDrafts() {
-    // Drafts are proposals the server does not store; only creating writes.
-    return run(
+  /** A text control: labelled, tied to its error, read-only while working. */
+  const control = (key: string) => ({
+    ...fields.control(key),
+    className: 'field-input',
+    readOnly: busy, // not disabled: focus and context stay while it runs
+  })
+
+  function update(change: Partial<AssessmentInput>) {
+    setForm((current) => ({ ...current, ...change }))
+  }
+
+  function setGoal(index: number, text: string) {
+    setForm((current) => ({
+      ...current,
+      goals: current.goals.map((goal, i) => (i === index ? { text } : goal)),
+    }))
+  }
+
+  /** Change the goals, then focus the goal field at `focusIndex`. */
+  function changeGoals(goals: AssessmentInput['goals'], focusIndex: number) {
+    clearError() // a goal error names a position that has just moved
+    flushSync(() => update({ goals }))
+    document.getElementById(fields.id(`goals.${focusIndex}.text`))?.focus()
+  }
+
+  /** Settle a conflict for `field`, then return to its control. */
+  function choose(field: SetupField, useSaved: boolean) {
+    const saved = conflicts[field]
+    if (useSaved) clearError() // an error describes the value just replaced
+    flushSync(() => {
+      if (useSaved) setForm((current) => ({ ...current, [field]: saved }))
+      setConflicts((current) => {
+        const rest = { ...current }
+        delete rest[field]
+        return rest
+      })
+    })
+    const control = field === 'goals' ? 'goals.0.text' : field
+    document.getElementById(fields.id(control))?.focus()
+  }
+
+  function submit(event?: FormEvent) {
+    event?.preventDefault()
+    const input = form
+    /** The form's own write: taken in as seen, never merged as a change. */
+    const stored = (current: Assessment) => {
+      // A result that arrives after a newer load was taken in stays older.
+      setSeen((last) =>
+        last?.id === current.id && last.revision > current.revision
+          ? last
+          : current,
+      )
+      onStored(current)
+    }
+    void run(
       async () => {
-        const current =
-          assessment ?? (await createAssessment(assessmentId, content))
-        onDrafted(current, await draftQuestions(current.id, current.revision))
+        setStep('Saving the setup…')
+        // Each stored result goes to the shell at once: if drafting then
+        // fails, a retry starts from it instead of writing again.
+        let current = assessment
+        if (current === null) {
+          // Recorded before the request: its answer may be lost after it is stored.
+          const sent = [...createdFrom, input]
+          setCreatedFrom(sent)
+          const created = await createAssessment(assessmentId, input)
+          // A replay answers with the setup as stored now. Unless this form
+          // sent it, another tab changed it: the shell reloads it in place,
+          // and the form merges it in instead of saving over it.
+          if (!sent.some((setup) => sameSetup(setup, created))) {
+            // A create is answered with its own input, so this one stored nothing.
+            setCreatedFrom(createdFrom)
+            throw new ApiError(
+              409,
+              'stale_revision',
+              'The assessment has changed; reload it.',
+            )
+          }
+          current = created
+          stored(current)
+        }
+        // A replayed create returns what is stored now, which may be an
+        // earlier attempt of this form rather than this input.
+        if (!sameSetup(current, input)) {
+          current = await saveSetup(current.id, current.revision, input)
+          stored(current)
+        }
+        setStep('Preparing question drafts…')
+        const { id, revision } = current
+        onDrafted({ id, revision }, await draftQuestions(id, revision))
       },
-      { changesState: assessment === null },
+      { changesState: assessment === null || !sameSetup(assessment, input) },
+    )
+  }
+
+  /** The choice offered under a field that was also changed elsewhere. */
+  function conflictNotice(field: SetupField) {
+    const saved = conflicts[field]
+    if (saved === undefined) return null
+    const headingId = fields.id(`${field}-conflict`)
+    return (
+      <div role="group" aria-labelledby={headingId} className="setup-conflict">
+        <p id={headingId} className="setup-conflict__title">
+          {changed([field])} also changed in another tab or window.
+        </p>
+        <p className="meta">The saved version:</p>
+        <pre
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- lets keyboard users scroll a long text
+          tabIndex={0}
+          className="setup-conflict__saved"
+        >
+          {typeof saved === 'string'
+            ? saved
+            : saved
+                .map((goal, index) => `${goalLabel(index + 1)} · ${goal.text}`)
+                .join('\n')}
+        </pre>
+        <div className="setup-conflict__actions">
+          <button
+            type="button"
+            className="button button--secondary"
+            disabled={busy}
+            onClick={() => choose(field, true)}
+          >
+            Use the saved version
+          </button>
+          <button
+            type="button"
+            className="button button--secondary"
+            disabled={busy}
+            onClick={() => choose(field, false)}
+          >
+            Keep mine
+          </button>
+        </div>
+      </div>
     )
   }
 
@@ -42,46 +262,169 @@ export function SetupView({ content, assessment, onDrafted }: Props) {
     <>
       <ViewHeading>Set up an assessment</ViewHeading>
       <p className="view-lead">
-        Check the submission and the learning goals the student should
+        Edit the submission and the learning goals the student should
         demonstrate.
       </p>
-      <div className="two-column">
-        <section className="card" aria-labelledby="setup-title">
-          <p className="eyebrow">Assignment</p>
-          <h2 id="setup-title" className="card-title">
-            {content.title}
-          </h2>
-          <h3 id="setup-goals" className="setup-goals-heading">
-            Learning goals
-          </h3>
-          <ol className="setup-goals" aria-labelledby="setup-goals">
-            {content.goals.map((goal, index) => (
-              <li key={index} className="setup-goals__item">
-                <span className="goal-badge">{goalLabel(index + 1)}</span>
-                <p className="setup-goals__text">{goal.text}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-        <SourcePanel
-          filename={content.sourceFilename}
-          text={content.sourceText}
-        />
-      </div>
-      {error !== null && <ErrorAlert error={error} onRetry={reviewDrafts} />}
-      <div className="actions">
-        <button
-          type="button"
-          className="button"
-          disabled={busy}
-          onClick={reviewDrafts}
-        >
-          Review question drafts
-        </button>
-        <p role="status" className="live-status">
-          {busy ? 'Preparing question drafts…' : ''}
-        </p>
-      </div>
+      <form onSubmit={submit} noValidate>
+        <div className="two-column">
+          <section className="card" aria-labelledby={fields.id('heading')}>
+            <h2 id={fields.id('heading')} className="card-title">
+              Assignment
+            </h2>
+            <div className="setup-field">
+              <label htmlFor={fields.id('title')} className="field-label">
+                Title
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={form.title}
+                onChange={(event) => update({ title: event.target.value })}
+                {...control('title')}
+              />
+              {fields.errorBelow('title')}
+              {conflictNotice('title')}
+            </div>
+            <div className="setup-field">
+              <label
+                htmlFor={fields.id('sourceFilename')}
+                className="field-label"
+              >
+                File name
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                spellCheck={false}
+                value={form.sourceFilename}
+                onChange={(event) =>
+                  update({ sourceFilename: event.target.value })
+                }
+                {...control('sourceFilename')}
+              />
+              {fields.errorBelow('sourceFilename')}
+              {conflictNotice('sourceFilename')}
+            </div>
+            <div className="setup-field">
+              <label htmlFor={fields.id('sourceText')} className="field-label">
+                Source text
+              </label>
+              <textarea
+                required
+                rows={8}
+                spellCheck={false}
+                value={form.sourceText}
+                onChange={(event) => update({ sourceText: event.target.value })}
+                {...control('sourceText')}
+                className="field-input setup-source"
+              />
+              {fields.errorBelow('sourceText')}
+              {conflictNotice('sourceText')}
+            </div>
+            <fieldset className="setup-goals-group">
+              <legend className="field-label">Learning goals</legend>
+              <ol className="setup-goals">
+                {form.goals.map((goal, index) => (
+                  <li key={index} className="setup-goals__item">
+                    <label
+                      htmlFor={fields.id(`goals.${index}.text`)}
+                      className="goal-badge"
+                    >
+                      {goalLabel(index + 1)}
+                    </label>
+                    <div>
+                      <textarea
+                        required
+                        rows={3}
+                        maxLength={250}
+                        value={goal.text}
+                        onChange={(event) => setGoal(index, event.target.value)}
+                        {...control(`goals.${index}.text`)}
+                      />
+                      {fields.errorBelow(`goals.${index}.text`)}
+                    </div>
+                    {form.goals.length > 1 && (
+                      <button
+                        type="button"
+                        className="button button--secondary"
+                        disabled={busy}
+                        aria-label={`Remove ${goalLabel(index + 1)}`}
+                        onClick={() =>
+                          changeGoals(
+                            form.goals.filter((_, i) => i !== index),
+                            Math.min(index, form.goals.length - 2),
+                          )
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              {conflictNotice('goals')}
+              {form.goals.length < MAX_GOALS && (
+                <button
+                  type="button"
+                  className="button button--secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    changeGoals(
+                      [...form.goals, { text: '' }],
+                      form.goals.length,
+                    )
+                  }
+                >
+                  Add goal
+                </button>
+              )}
+            </fieldset>
+          </section>
+          <SourcePanel
+            filename={form.sourceFilename.trim() || 'Submission'}
+            text={form.sourceText}
+          />
+        </div>
+        {error !== null && !fields.shown && (
+          <ErrorAlert
+            error={error}
+            // Retrying would save over a version the teacher has not chosen.
+            retryDisabled={conflicted.length > 0}
+            onRetry={() => submit()}
+          />
+        )}
+        <div className="actions">
+          <button
+            type="submit"
+            className="button"
+            disabled={busy || conflicted.length > 0}
+            aria-describedby={fields.id('status')}
+          >
+            Review question drafts
+          </button>
+          <p id={fields.id('status')} role="status" className="live-status">
+            {busy
+              ? step
+              : conflicted.length > 0
+                ? `${changed(conflicted)} also changed elsewhere. Choose which version to keep.`
+                : ''}
+          </p>
+        </div>
+        {discardsQuestions && (
+          <p className="meta">
+            Saving changes here discards the questions you prepared.
+          </p>
+        )}
+      </form>
     </>
   )
+}
+
+/** "Title was" or "Title and Source text were". */
+function changed(fields: SetupField[]): string {
+  const plural = fields.length > 1 || fields[0] === 'goals'
+  const labels = fields.map((field) => FIELD_LABELS[field])
+  return `${LIST.format(labels)} ${plural ? 'were' : 'was'}`
 }

@@ -217,6 +217,18 @@ export function createAssessment(
   return write<Assessment>(`/assessments/${id}`, 'PUT', input)
 }
 
+/** Replaces the whole setup; allowed until the questions are approved. */
+export function saveSetup(
+  id: string,
+  revision: number,
+  input: AssessmentInput,
+): Promise<Assessment> {
+  return write<Assessment>(`/assessments/${id}/setup`, 'PUT', {
+    revision,
+    ...input,
+  })
+}
+
 export function getAssessment(id: string): Promise<Assessment> {
   return request<Assessment>(`/assessments/${id}`)
 }

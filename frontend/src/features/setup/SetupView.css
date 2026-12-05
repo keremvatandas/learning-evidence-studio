@@ -1,25 +1,80 @@
-.setup-goals-heading {
-  margin: 0 0 var(--space-3);
-  font-size: 1.125rem;
+.setup-field {
+  margin-bottom: var(--space-4);
+}
+
+.setup-source {
+  font-family: var(--font-code);
+  font-size: 0.9375rem;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.setup-goals-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setup-goals-group legend {
+  padding: 0;
 }
 
 .setup-goals {
   display: grid;
   gap: var(--space-3);
-  margin: 0;
+  margin: 0 0 var(--space-3);
   padding: 0;
   list-style: none;
 }
 
 .setup-goals__item {
-  display: flex;
-  gap: var(--space-3);
-  align-items: baseline;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
   padding: var(--space-3);
   background: var(--color-surface-muted);
   border-radius: var(--radius);
 }
 
-.setup-goals__text {
-  margin: 0;
+.setup-goals__item .goal-badge {
+  margin-top: var(--space-3);
+}
+
+/* A choice to make, not an error: muted surface, no error colour. */
+.setup-conflict {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+}
+
+.setup-conflict__title {
+  margin: 0 0 var(--space-2);
+  font-weight: 600;
+}
+
+.setup-conflict__saved {
+  max-height: 10rem;
+  margin: var(--space-1) 0 var(--space-3);
+  padding: var(--space-2);
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: 0.875rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.setup-conflict__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Under its goal field, so the field keeps the full width. */
+.setup-goals__item > .button {
+  grid-column: 2;
+  justify-self: start;
 }

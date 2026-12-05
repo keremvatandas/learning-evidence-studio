@@ -13,6 +13,7 @@ from pydantic import (
     ValidationError,
 )
 from pydantic.alias_generators import to_camel
+from pydantic_core import ErrorDetails
 
 from studio.errors import ApiError
 from studio.lifecycle import State
@@ -23,13 +24,13 @@ MAX_SOURCE_BYTES = 32 * 1024
 
 def _not_blank(value: str) -> str:
     if not value.strip():
-        raise ValueError("must not be blank")
+        raise ValueError("Enter some text, not only spaces.")
     return value
 
 
 def _fits_source_limit(value: str) -> str:
     if len(value.encode()) > MAX_SOURCE_BYTES:
-        raise ValueError("must be at most 32 KiB of UTF-8")
+        raise ValueError("Keep the source text within 32 KiB.")
     return value
 
 
@@ -63,13 +64,48 @@ class RequestModel(ApiModel):
 
 
 def to_api_error(error: ValidationError) -> ApiError:
-    """Report the first validation problem without echoing the submitted value."""
-    problems = error.errors(include_url=False, include_context=False, include_input=False)
+    """Report the first validation problem in plain words, without the submitted value."""
+    problems = error.errors(include_url=False, include_input=False)
     if any(problem["type"] == "json_invalid" for problem in problems):
         return ApiError(400, "bad_request", "Request body is not valid JSON.")
     first = problems[0]
     field = ".".join(str(part) for part in first["loc"]) or None
-    return ApiError(422, "validation_error", first["msg"], field)
+    return ApiError(422, "validation_error", _plain_message(first), field)
+
+
+def _plain_message(problem: ErrorDetails) -> str:
+    kind = problem["type"]
+    context = problem.get("ctx", {})
+    name = problem["loc"][-1] if problem["loc"] else ""
+    if kind == "missing":
+        return "This field is required."
+    if kind == "extra_forbidden":
+        return "This field is not allowed."
+    if kind == "string_too_short":
+        return "Enter some text."
+    if kind == "string_too_long":
+        return f"Use at most {context['max_length']} characters."
+    if kind == "too_short":
+        return f"Add at least {_count(context['min_length'], name)}."
+    if kind == "too_long":
+        return f"Keep at most {_count(context['max_length'], name)}."
+    if kind == "greater_than_equal":
+        return f"Use {context['ge']} or more."
+    if kind.startswith("int_"):  # null, text or a fraction where a number belongs
+        return "Enter a whole number."
+    if kind in ("enum", "literal_error"):
+        return "Choose one of the allowed values."
+    if kind == "value_error":  # raised by this module's validators, in plain words
+        return str(context["error"])
+    if kind.endswith(("_type", "_parsing")):
+        return "This value has the wrong type."
+    return "This value is not valid."
+
+
+def _count(number: int, name: str | int) -> str:
+    """'3 questions', '1 goal'; list fields are named in the plural."""
+    noun = name if isinstance(name, str) and name.endswith("s") else "items"
+    return f"{number} {noun[:-1] if number == 1 else noun}"
 
 
 class GoalIn(RequestModel):
@@ -81,6 +117,10 @@ class AssessmentIn(RequestModel):
     source_filename: Filename
     source_text: SourceText
     goals: Annotated[list[GoalIn], Field(min_length=1, max_length=3)]
+
+
+class SetupIn(AssessmentIn):
+    revision: int
 
 
 class ExampleOut(ApiModel):

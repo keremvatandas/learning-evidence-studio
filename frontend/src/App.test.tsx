@@ -186,7 +186,7 @@ describe('App', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    expect(await screen.findByText('Stored title')).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('Stored title')).toBeInTheDocument()
     await user.click(
       screen.getByRole('button', { name: 'Review question drafts' }),
     )
@@ -205,7 +205,7 @@ describe('App', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByText('Stored title')
+    await screen.findByDisplayValue('Stored title')
 
     vi.mocked(getSession).mockResolvedValue({
       csrfToken: 't',
@@ -216,8 +216,8 @@ describe('App', () => {
 
     expect(confirm).toHaveBeenCalledOnce()
     expect(endSession).toHaveBeenCalledOnce()
-    expect(await screen.findByText(example.title)).toBeInTheDocument()
-    expect(screen.queryByText('Stored title')).not.toBeInTheDocument()
+    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Stored title')).not.toBeInTheDocument()
   })
 
   it('keeps everything when starting over is cancelled', async () => {
@@ -229,7 +229,7 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'Start over' }))
 
     expect(endSession).not.toHaveBeenCalled()
-    expect(screen.getByText(example.title)).toBeInTheDocument()
+    expect(screen.getByDisplayValue(example.title)).toBeInTheDocument()
   })
 
   it('goes straight to the questions after a reload in the interview', async () => {
@@ -383,14 +383,14 @@ describe('App', () => {
 
     freshSession()
     await user.click(screen.getByRole('button', { name: 'Start over' }))
-    expect(await screen.findByText(example.title)).toBeInTheDocument()
+    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
     await act(async () => releaseDrafts({ mode: 'offline', questions: drafts }))
 
     expect(
       screen.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(example.title)).toBeInTheDocument()
-    expect(screen.queryByText('Stored title')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue(example.title)).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Stored title')).not.toBeInTheDocument()
   })
 
   it('sends one DELETE however often Start over is clicked', async () => {

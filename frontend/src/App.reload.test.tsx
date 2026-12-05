@@ -12,6 +12,7 @@ import {
   getExample,
   getReport,
   getSession,
+  saveAnswer,
   saveReview,
   type Example,
   type SavedReview,
@@ -21,6 +22,7 @@ import {
   example,
   makeAssessment,
   makeReport,
+  Q1,
   questions,
 } from './test/fixtures'
 import { freshSession, sessionIn } from './test/session'
@@ -35,6 +37,7 @@ vi.mock('./api', async (importOriginal) => ({
   draftQuestions: vi.fn(),
   approveQuestions: vi.fn(),
   getReport: vi.fn(),
+  saveAnswer: vi.fn(),
   saveReview: vi.fn(),
 }))
 
@@ -82,7 +85,9 @@ describe('App after a conflicting write', () => {
     await act(async () =>
       failLoad(new ApiError(0, 'network_error', 'Cannot reach the server.')),
     )
+    // The failed in-place load is reported above the report, which stays.
     expect(screen.getByRole('alert')).toHaveTextContent('Cannot reach')
+    expect(screen.getByRole('article', { name: /^G2/ })).toBeInTheDocument()
 
     // The second conflict reloads again, and this time the load succeeds.
     await act(async () => rejects[1](conflict()))
@@ -217,4 +222,45 @@ describe('App when a conflict reload returns an assessment in setup', () => {
       expect(approveQuestions).toHaveBeenCalledOnce()
     },
   )
+})
+
+describe('App when the reload after a conflict fails', () => {
+  it('keeps the unsaved answer and retries the load in place', async () => {
+    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    vi.mocked(saveAnswer)
+      .mockRejectedValueOnce(
+        new ApiError(409, 'invalid_state', 'The assessment has changed.'),
+      )
+      .mockResolvedValueOnce({
+        questionId: Q1,
+        status: 'answered',
+        text: 'My answer',
+        answeredAt: '2026-12-04T09:10:00Z',
+      })
+    const user = userEvent.setup()
+    render(<App />)
+    const answer = await screen.findByRole('textbox', { name: 'Your answer' })
+    await user.type(answer, 'My answer')
+
+    vi.mocked(getSession).mockRejectedValueOnce(offline())
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach')
+    expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue(
+      'My answer',
+    )
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    )
+
+    expect(getSession).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue(
+      'My answer',
+    )
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    expect(saveAnswer).toHaveBeenLastCalledWith(makeAssessment().id, Q1, {
+      status: 'answered',
+      text: 'My answer',
+    })
+  })
 })

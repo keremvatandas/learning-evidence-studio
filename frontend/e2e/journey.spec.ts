@@ -154,3 +154,73 @@ test('teacher sets up, student answers, teacher decides', async ({
   expect(response.status()).toBe(404)
   await other.close()
 })
+
+test('teacher writes the questions for an edited assignment', async ({
+  page,
+}) => {
+  const g1 =
+    'G1 · Explain how a missing reservation is handled and justify the response.'
+  const newGoal = 'Handle a store timeout and justify the status code.'
+  const written = [
+    [g1, 'Knowledge', 'Why does a missing reservation return 404?', '3', '4'],
+    [
+      `G2 · ${newGoal}`,
+      'Application',
+      'What would you return on a timeout?',
+      '2',
+      '2',
+    ],
+    [
+      `G2 · ${newGoal}`,
+      'Self-evaluation',
+      'Which test shows your change works?',
+      '2',
+      '5',
+    ],
+  ]
+
+  await page.goto('/')
+  await expect(heading(page, 'Set up an assessment')).toBeFocused()
+  await page.getByRole('textbox', { name: 'G2' }).fill(newGoal)
+  await page.getByRole('button', { name: 'Review question drafts' }).click()
+
+  await expect(heading(page, 'Review question drafts')).toBeVisible()
+  await expect(page.getByText('Own questions needed')).toBeVisible()
+  await expect(
+    page.getByText('Add 3 more questions. G1 and G2 have no question yet.'),
+  ).toBeVisible()
+  const approve = page.getByRole('button', {
+    name: 'Approve and start interview',
+  })
+  await expect(approve).toBeDisabled()
+
+  for (const [
+    index,
+    [goal, factor, prompt, first, last],
+  ] of written.entries()) {
+    await page.getByRole('button', { name: 'Add question' }).click()
+    const card = page.getByRole('group', { name: `Q${index + 1}` })
+    const question = card.getByRole('textbox', { name: 'Question' })
+    await expect(question).toBeFocused()
+    await card
+      .getByRole('combobox', { name: 'Learning goal' })
+      .selectOption({ label: goal })
+    await card
+      .getByRole('combobox', { name: 'Factor' })
+      .selectOption({ label: factor })
+    await question.fill(prompt)
+    await card.getByRole('spinbutton', { name: 'First line' }).fill(first)
+    await card.getByRole('spinbutton', { name: 'Last line' }).fill(last)
+  }
+  await expect(page.getByText('Ready to approve.')).toBeVisible()
+  await expectAccessible(page)
+  await approve.click()
+
+  await expect(heading(page, 'Hand the device to the student')).toBeVisible()
+  await page.getByRole('button', { name: 'Start interview' }).click()
+
+  await expect(heading(page, 'Assessment interview')).toBeVisible()
+  await expect(page.getByText('Question 1 of 3')).toBeVisible()
+  await expect(page.getByText(written[0][2])).toBeVisible()
+  await expect(page.getByText('Referenced lines 3–4')).toBeVisible()
+})

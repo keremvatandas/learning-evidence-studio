@@ -83,7 +83,7 @@ describe('App after the session was reset elsewhere', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('New title')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('New title')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(getSession).toHaveBeenCalledTimes(2)
     expect(approveQuestions).toHaveBeenCalledOnce()
@@ -95,14 +95,14 @@ describe('App after the session was reset elsewhere', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByText('Stored title')
+    await screen.findByDisplayValue('Stored title')
 
     // Another tab already started over.
     freshSession()
     await user.click(screen.getByRole('button', { name: 'Start over' }))
 
     expect(await screen.findByText(SESSION_RESET_NOTICE)).toBeInTheDocument()
-    expect(screen.getByText(example.title)).toBeInTheDocument()
+    expect(screen.getByDisplayValue(example.title)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(endSession).toHaveBeenCalledOnce()
   })
@@ -334,7 +334,7 @@ describe('App when Start over fails', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('does not offer to retry a failed reset once the reload fails', async () => {
+  it('offers to retry the reload, not the reset, once the reload fails', async () => {
     let failLoad: (error: unknown) => void = () => {}
     await failResetDuringReload(new Promise((_, reject) => (failLoad = reject)))
 
@@ -344,6 +344,18 @@ describe('App when Start over fails', () => {
 
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(screen.getByRole('alert')).toHaveTextContent('Cannot reach')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
+    ).toBeInTheDocument()
+    // The failed load may have fetched another session's token.
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
+    sessionIn(makeAssessment())
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    )
+    expect(endSession).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
   })
 
   it('does not bring back a failed reset when an older load settles', async () => {

@@ -50,6 +50,11 @@ export function SourcePanel({ filename, text, highlight }: Props) {
   )
 }
 
+/** The number of lines the panel shows for `text`. */
+export function lineCount(text: string): number {
+  return sourceLines(text).length
+}
+
 /** Split like an editor: any line ending, and a final newline adds no line. */
 function sourceLines(text: string): string[] {
   const normalized = text.replace(/\r\n?/g, '\n')

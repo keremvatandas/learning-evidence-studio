@@ -19,6 +19,7 @@ class Action(StrEnum):
 
     CREATE = "create"
     READ = "read"
+    EDIT = "edit"
     DRAFT = "draft"
     APPROVE = "approve"
     ANSWER = "answer"
@@ -28,7 +29,7 @@ class Action(StrEnum):
 
 
 ALLOWED_ACTIONS: Mapping[State, frozenset[Action]] = {
-    State.SETUP: frozenset({Action.CREATE, Action.READ, Action.DRAFT, Action.APPROVE}),
+    State.SETUP: frozenset({Action.CREATE, Action.READ, Action.EDIT, Action.DRAFT, Action.APPROVE}),
     State.INTERVIEW: frozenset({Action.READ, Action.ANSWER, Action.COMPLETE}),
     State.REVIEW: frozenset({Action.READ, Action.REPORT, Action.REVIEW}),
 }

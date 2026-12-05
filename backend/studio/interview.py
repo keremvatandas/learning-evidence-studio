@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, delete, insert, select
 
-from studio.assessments import advance, load_assessment, not_found
+from studio.assessments import advance, check_revision, load_assessment, not_found
 from studio.errors import ApiError
 from studio.lifecycle import TRANSITIONS, Action
 from studio.rules import AnswerStatus, validate_answer
@@ -41,7 +41,9 @@ def complete_interview(
     conn: Connection, session_id: str, assessment_id: UUID, data: CompletionIn
 ) -> CompletionOut:
     """End the interview; unanswered questions become skips only when confirmed."""
-    load_assessment(conn, session_id, assessment_id, Action.COMPLETE, lock=True)
+    row = load_assessment(conn, session_id, assessment_id, Action.COMPLETE, lock=True)
+    # Compared in Python first: a revision too large for SQLite cannot be bound.
+    check_revision(row, data.revision)
     revision = advance(conn, assessment_id, data.revision, Action.COMPLETE)
     unanswered = list(
         conn.execute(
