@@ -15,7 +15,8 @@ _MODE = "studio_transaction"  # execution option: "read" or "write"
 
 def init_db(app: Flask) -> None:
     """Create the engine for `DATABASE_URL`, store it on the app and create the tables."""
-    engine = create_engine(app.config["DATABASE_URL"])
+    # Statement parameters carry submitted text; keep them out of error messages and logs.
+    engine = create_engine(app.config["DATABASE_URL"], hide_parameters=True)
     if engine.dialect.name == "sqlite":
         busy_timeout_ms = int(app.config["SQLITE_BUSY_TIMEOUT_MS"])
 

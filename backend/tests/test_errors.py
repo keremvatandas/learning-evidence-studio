@@ -1,11 +1,18 @@
 """Tests for the JSON error contract."""
 
+import logging
+from datetime import UTC, datetime
 from typing import NoReturn
+from uuid import uuid4
 
+import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+from sqlalchemy import insert
 
+from studio.db import write_transaction
 from studio.errors import ApiError
+from studio.tables import assessment
 
 
 def test_unknown_api_path_returns_json_404(client: FlaskClient) -> None:
@@ -55,3 +62,33 @@ def test_unexpected_error_returns_generic_500(app: Flask) -> None:
         "message": "An unexpected error occurred.",
     }
     assert "secret" not in response.get_data(as_text=True)
+
+
+def test_database_error_log_leaves_out_statement_parameters(
+    app: Flask, caplog: pytest.LogCaptureFixture
+) -> None:
+    marker = "private-source-text-marker"
+
+    @app.get("/api/test-db-error")
+    def insert_orphan() -> NoReturn:
+        with write_transaction() as conn:  # no session row: the foreign key fails
+            conn.execute(
+                insert(assessment).values(
+                    id=uuid4(),
+                    session_id="missing",
+                    title="Title",
+                    source_filename="notes.txt",
+                    source_text=marker,
+                    state="setup",
+                    revision=1,
+                    created_at=datetime.now(UTC),
+                )
+            )
+        raise AssertionError("the insert should have failed")
+
+    with caplog.at_level(logging.ERROR):
+        response = app.test_client().get("/api/test-db-error")
+
+    assert response.status_code == 500
+    assert "IntegrityError" in caplog.text
+    assert marker not in caplog.text
