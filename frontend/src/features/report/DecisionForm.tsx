@@ -97,6 +97,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
               checked={decision === choice}
               onChange={() => {
                 edited()
+                setMissingDecision(false)
                 setDecision(choice)
               }}
             />
