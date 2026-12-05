@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
@@ -93,6 +94,37 @@ describe('CSRF protection', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(second).toBe(first)
+  })
+
+  it('lets separate tabs share the replacement cookie after a reset', async () => {
+    vi.resetModules()
+    const secondTab = await import('./api')
+    let cookie: string | null = null
+    let created = 0
+    fetchMock.mockImplementation(async () => {
+      // Requests carry the cookie at dispatch. Set-Cookie arrives with the response.
+      const session = cookie ?? `replacement-${++created}`
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cookie = session
+      return jsonResponse({ csrfToken: session, assessment: null })
+    })
+
+    const [first, second] = await Promise.all([
+      getSession(),
+      secondTab.getSession(),
+    ])
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(created).toBe(1)
+    expect(first.csrfToken).toBe(second.csrfToken)
+  })
+
+  it('explains how to open a session when Web Locks are unavailable', async () => {
+    vi.stubGlobal('navigator', {})
+    await expect(getSession()).rejects.toMatchObject({
+      code: 'session_lock_unavailable',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('sends the token from getSession on every write', async () => {

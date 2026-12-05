@@ -172,8 +172,23 @@ export function getHealth(): Promise<Health> {
  */
 let pendingSession: Promise<Session> | null = null
 
+async function loadSession(): Promise<Session> {
+  if (!navigator.locks) {
+    throw new ApiError(
+      0,
+      'session_lock_unavailable',
+      'Open the app in a browser with Web Locks support, using HTTPS or localhost.',
+    )
+  }
+  // Tabs share cookies. Wait for the previous GET to apply Set-Cookie before
+  // dispatching another one, including on the first visit and after a reset.
+  return navigator.locks.request('learning-evidence-studio:session', () =>
+    request<Session>('/session', { cache: 'no-store' }),
+  )
+}
+
 export function getSession(): Promise<Session> {
-  pendingSession ??= request<Session>('/session')
+  pendingSession ??= loadSession()
     .then((session) => {
       csrfToken = session.csrfToken
       return session
