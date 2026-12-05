@@ -9,7 +9,6 @@ import {
   createAssessment,
   draftQuestions,
   endSession,
-  getAssessment,
   getExample,
   getReport,
   getSession,
@@ -28,6 +27,7 @@ import {
   Q3,
   questions,
 } from './test/fixtures'
+import { freshSession, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -45,27 +45,9 @@ vi.mock('./api', async (importOriginal) => ({
 
 const CONFLICT_NOTICE =
   'The assessment changed elsewhere, so this page now shows its current state.'
-const SESSION_RESET_NOTICE =
-  'This session was reset elsewhere, so this page now shows the current one.'
 
 const offline = () =>
   new ApiError(0, 'network_error', 'Cannot reach the server.')
-const csrfFailed = () =>
-  new ApiError(403, 'csrf_failed', 'Missing or invalid CSRF token.')
-
-function freshSession() {
-  vi.mocked(getSession).mockResolvedValue({ csrfToken: 't', assessment: null })
-  vi.mocked(getExample).mockResolvedValue(example)
-}
-
-function sessionIn(assessment: ReturnType<typeof makeAssessment>) {
-  const { id, state, revision } = assessment
-  vi.mocked(getSession).mockResolvedValue({
-    csrfToken: 't',
-    assessment: { id, state, revision },
-  })
-  vi.mocked(getAssessment).mockResolvedValue(assessment)
-}
 
 function currentStep() {
   const steps = screen.getByRole('list', { name: 'Progress' })
@@ -383,55 +365,6 @@ describe('App', () => {
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(saveAnswer).toHaveBeenCalledOnce()
-  })
-
-  it('reloads the current session when a write is rejected for its CSRF token', async () => {
-    sessionIn(makeAssessment({ title: 'Old title' }))
-    vi.mocked(draftQuestions).mockResolvedValue({
-      mode: 'offline',
-      questions: drafts,
-    })
-    vi.mocked(approveQuestions).mockRejectedValue(csrfFailed())
-    const user = userEvent.setup()
-    render(<App />)
-    await user.click(
-      await screen.findByRole('button', { name: 'Review question drafts' }),
-    )
-    await screen.findByRole('heading', { name: 'Review question drafts' })
-
-    // Meanwhile another tab started over and set up a new assessment.
-    sessionIn(makeAssessment({ title: 'New title' }))
-    await user.click(
-      screen.getByRole('button', { name: 'Approve and start interview' }),
-    )
-
-    const notice = await screen.findByText(SESSION_RESET_NOTICE)
-    expect(notice).toHaveAttribute('role', 'status')
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText('New title')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(getSession).toHaveBeenCalledTimes(2)
-    expect(approveQuestions).toHaveBeenCalledOnce()
-  })
-
-  it('reloads instead of deleting again when Start over is rejected for its CSRF token', async () => {
-    sessionIn(makeAssessment({ title: 'Stored title' }))
-    vi.mocked(endSession).mockRejectedValue(csrfFailed())
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-    await screen.findByText('Stored title')
-
-    // Another tab already started over.
-    freshSession()
-    await user.click(screen.getByRole('button', { name: 'Start over' }))
-
-    expect(await screen.findByText(SESSION_RESET_NOTICE)).toBeInTheDocument()
-    expect(screen.getByText(example.title)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(endSession).toHaveBeenCalledOnce()
   })
 
   it('ignores a response that belongs to the session before Start over', async () => {
