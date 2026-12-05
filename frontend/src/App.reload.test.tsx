@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import {
   ApiError,
+  approveQuestions,
   createAssessment,
   draftQuestions,
   endSession,
+  getAssessment,
   getExample,
   getReport,
   getSession,
@@ -31,6 +33,7 @@ vi.mock('./api', async (importOriginal) => ({
   getAssessment: vi.fn(),
   createAssessment: vi.fn(),
   draftQuestions: vi.fn(),
+  approveQuestions: vi.fn(),
   getReport: vi.fn(),
   saveReview: vi.fn(),
 }))
@@ -173,4 +176,45 @@ describe('App while a conflict reload is under way', () => {
     await act(async () => finishLoad())
     expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
   })
+})
+
+describe('App when a conflict reload returns an assessment in setup', () => {
+  it.each([
+    [
+      'another assessment',
+      { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' },
+      false,
+    ],
+    ['the assessment at a newer revision', { revision: 2 }, false],
+    ['the same assessment and revision', {}, true],
+  ])(
+    'keeps the drafts only for the same revision: %s',
+    async (_, change, kept) => {
+      sessionIn(makeAssessment())
+      vi.mocked(draftQuestions).mockResolvedValue({
+        mode: 'offline',
+        questions: drafts,
+      })
+      vi.mocked(approveQuestions).mockRejectedValue(
+        new ApiError(409, 'stale_revision', 'The assessment has changed.'),
+      )
+      const user = userEvent.setup()
+      render(<App />)
+      const review = { level: 1, name: 'Review question drafts' }
+      await user.click(await screen.findByRole('button', { name: review.name }))
+      await screen.findByRole('heading', review)
+
+      sessionIn(makeAssessment({ title: 'Reloaded title', ...change }))
+      const approve = { name: 'Approve and start interview' }
+      await user.click(screen.getByRole('button', approve))
+      await vi.waitFor(() => expect(getAssessment).toHaveBeenCalledTimes(2))
+      await act(async () => {})
+
+      const setup = { level: 1, name: 'Set up an assessment' }
+      expect(screen.queryByRole('heading', setup) === null).toBe(kept)
+      expect(screen.queryByRole('heading', review) !== null).toBe(kept)
+      expect(screen.queryByRole('button', approve) !== null).toBe(kept)
+      expect(approveQuestions).toHaveBeenCalledOnce()
+    },
+  )
 })

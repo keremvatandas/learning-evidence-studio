@@ -70,8 +70,13 @@ export default function App() {
   const [error, setError] = useState<unknown>(null)
   const [example, setExample] = useState<Example | null>(null)
   const [assessment, setAssessment] = useState<Assessment | null>(null)
-  // Transient: drafts are proposals the server does not store.
-  const [drafts, setDrafts] = useState<DraftQuestion[] | null>(null)
+  // Transient: drafts are proposals the server does not store, made for one
+  // revision of one assessment (drafting does not change the revision).
+  const [proposal, setProposal] = useState<{
+    id: string
+    revision: number
+    drafts: DraftQuestion[]
+  } | null>(null)
   // Transient: a handoff shows only right after its transition, never on reload.
   const [handoff, setHandoff] = useState(false)
   // Announced after a conflict made the app reload what the server holds.
@@ -107,8 +112,6 @@ export default function App() {
         if (!applies()) return
         setAssessment(start.assessment)
         setExample(start.example)
-        // Question drafts still apply while the assessment is in setup.
-        if (start.assessment?.state !== 'setup') setDrafts(null)
         setHandoff(false)
         setError(null) // an earlier load may have failed
         setStatus('ready')
@@ -160,7 +163,7 @@ export default function App() {
     setNotice('')
     setAssessment(null)
     setExample(null)
-    setDrafts(null)
+    setProposal(null)
     setHandoff(false)
     setAttempt((count) => count + 1)
   }
@@ -226,13 +229,16 @@ export default function App() {
   function showDrafts(created: Assessment, proposed: DraftQuestion[]) {
     setNotice('')
     setAssessment(created)
-    setDrafts(proposed)
+    setProposal({
+      id: created.id,
+      revision: created.revision,
+      drafts: proposed,
+    })
   }
 
   function startInterview(started: InterviewStarted) {
     setNotice('')
     setAssessment((current) => current && { ...current, ...started })
-    setDrafts(null)
     setHandoff(true)
   }
 
@@ -244,6 +250,14 @@ export default function App() {
 
   const state = assessment?.state ?? 'setup'
   const role = ROLE[state]
+  // Drafts apply only to the assessment and revision they were made for; any
+  // other assessment, or a newer revision of it, needs new ones.
+  const drafts =
+    proposal !== null &&
+    assessment?.id === proposal.id &&
+    assessment.revision === proposal.revision
+      ? proposal.drafts
+      : null
   // What the shell shows. A failed Start over is shown only while this equals
   // the key from its click. Start over is offered only in a teacher state and
   // the state is part of the key, so a student screen never shows the failure.
