@@ -273,7 +273,10 @@ describe('App when Start over fails', () => {
     ).not.toBeInTheDocument()
   })
 
-  /** Start over fails while the reload after a conflicting approve is held. */
+  /**
+   * Start over is pending when a conflicting approve reloads in place (held);
+   * the DELETE then fails, after the screen it was started on was left.
+   */
   async function failResetDuringReload(load: Promise<Session>) {
     sessionIn(makeAssessment())
     vi.mocked(draftQuestions).mockResolvedValue({
@@ -283,7 +286,10 @@ describe('App when Start over fails', () => {
     vi.mocked(approveQuestions).mockRejectedValue(
       new ApiError(409, 'stale_revision', 'The assessment has changed.'),
     )
-    vi.mocked(endSession).mockRejectedValue(busy())
+    let failDelete: (error: unknown) => void = () => {}
+    vi.mocked(endSession).mockReturnValue(
+      new Promise((_, reject) => (failDelete = reject)),
+    )
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)
@@ -292,11 +298,12 @@ describe('App when Start over fails', () => {
     )
     await screen.findByRole('heading', { name: 'Review question drafts' })
     vi.mocked(getSession).mockReturnValue(load)
+    await user.click(screen.getByRole('button', { name: 'Start over' }))
     await user.click(
       screen.getByRole('button', { name: 'Approve and start interview' }),
     )
-    await user.click(screen.getByRole('button', { name: 'Start over' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('busy')
+    await act(async () => failDelete(busy()))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   }
 
   it('does not carry a failed reset onto a screen a reload brings up', async () => {
@@ -350,20 +357,25 @@ describe('App when Start over fails', () => {
       mode: 'offline',
       questions: drafts,
     })
-    vi.mocked(endSession).mockRejectedValue(busy())
+    let failDelete: (error: unknown) => void = () => {}
+    vi.mocked(endSession).mockReturnValue(
+      new Promise((_, reject) => (failDelete = reject)),
+    )
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)
     const create = { name: 'Review question drafts' }
     const button = await screen.findByRole('button', create)
-    // The create conflicts and reloads in place; that load's example is held.
+    // Start over is pending; the create conflicts and reloads in place, and
+    // that load's example is held. The DELETE then fails.
     let finishLoad: () => void = () => {}
     vi.mocked(getExample).mockReturnValue(
       new Promise((resolve) => (finishLoad = () => resolve(example))),
     )
-    await user.click(button)
     await user.click(screen.getByRole('button', { name: 'Start over' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('busy')
+    await user.click(button)
+    await act(async () => failDelete(busy()))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', create))
     await screen.findByRole('heading', {
       level: 1,

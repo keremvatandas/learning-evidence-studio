@@ -65,6 +65,8 @@ async function loadStart(): Promise<Start> {
 export default function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [attempt, setAttempt] = useState(0)
+  // The last attempt whose load settled; until `attempt` has, a load is running.
+  const [settledAttempt, setSettledAttempt] = useState(-1)
   const [error, setError] = useState<unknown>(null)
   const [example, setExample] = useState<Example | null>(null)
   const [assessment, setAssessment] = useState<Assessment | null>(null)
@@ -94,7 +96,12 @@ export default function App() {
     // An in-place reload leaves the views usable. A transition applied before
     // it settles is newer than its result, so the result is dropped.
     const transitions = transitionsRef.current
-    const applies = () => active && transitions === transitionsRef.current
+    // Settled even when dropped; a load superseded by a newer attempt is not.
+    const applies = () => {
+      if (!active) return false
+      setSettledAttempt(attempt)
+      return transitions === transitionsRef.current
+    }
     loadStart().then(
       (start) => {
         if (!applies()) return
@@ -201,7 +208,9 @@ export default function App() {
     }
   }
 
-  const resetDisabled = resetting || writes > 0
+  // While a load runs, the client may already hold the token of a session the
+  // page does not show yet: a DELETE then would delete that session.
+  const resetDisabled = resetting || writes > 0 || settledAttempt !== attempt
 
   function confirmStartOver() {
     if (resettingRef.current || resetDisabled) return
