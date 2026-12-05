@@ -252,13 +252,16 @@ separate jobs on pushes to `main` and on pull requests; it does not build the
 Docker image.
 
 **API reference.** `openapi.py` builds the OpenAPI document once at start-up
-from each handler's `@operation` description and docstring and from the
-pydantic models; the states an operation is allowed in come from
-`lifecycle.py`. `test_openapi_contract.py` runs a journey through every
-operation, checks each status against the document and each body against
-the model it names, and provokes every `409` the document declares.
-`test_openapi.py` fails when the committed `docs/openapi.json` differs from
-what the code produces (`make openapi` rewrites it).
+from the pydantic models and each handler's docstring and `@operation`
+metadata; the allowed states come from `lifecycle.py`. The metadata
+(statuses and error codes) is written by hand, so tests hold it to the code:
+`test_openapi.py` validates the document as OpenAPI 3.0 and compares the
+committed `docs/openapi.json` with the generated one (`make openapi`
+rewrites it); `test_openapi_contract.py` validates every response of a
+journey through all operations against the document's own schemas, and
+produces each declared error with a real request, `500 internal_error` and
+`503 busy` by injecting a fault into the session lookup. Nothing checks
+that every error an operation can answer is declared, or the prose rules.
 
 Swagger UI at `/api/docs` comes from the `swagger-ui-bundle` package with a
 page and initialiser of its own, because no inline script is allowed. Those
@@ -279,7 +282,7 @@ all three browsers and fails on any policy violation.
 | Revision only on writes that depend on what the client saw | Setup edits and transitions cannot apply to an outdated picture. | Answers and decisions are last-write-wins between tabs. |
 | No router or state library | The view follows from the server's state and the entered step. | The URL is always `/`; no deep links, and Back does not move between steps. |
 | Question drafts kept in the browser | Nothing is stored that the teacher has not approved. | Edits are lost on a reload before approval (see the README's limits). |
-| OpenAPI 3.0.3, generated from the code | The reference cannot drift from the handlers and models; the Swagger UI that `swagger-ui-bundle` ships (4.15.5) reads only 3.0. | Pydantic's JSON Schema is rewritten into the 3.0 dialect; rules it cannot express live in prose that tests do not check. Moving to 3.1 means serving Swagger UI 5. |
+| OpenAPI 3.0.3, generated from the code | Schemas follow the models and every route needs an `@operation`, so the reference changes with the handlers; the Swagger UI that `swagger-ui-bundle` ships (4.15.5) reads only 3.0. | Pydantic's JSON Schema is rewritten into the 3.0 dialect. Statuses, error codes and the rules JSON Schema cannot express are written by hand next to each handler. Moving to 3.1 means serving Swagger UI 5. |
 
 ## Known limits
 
