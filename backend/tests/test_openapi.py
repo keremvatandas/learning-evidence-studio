@@ -4,11 +4,12 @@ from collections.abc import Iterator
 from typing import Annotated, Any
 
 import pytest
-from flask import Flask
+from flask import Blueprint, Flask
 from flask.testing import FlaskClient
 from openapi_spec_validator import validate
 from pydantic import BaseModel, Field
 
+from studio import openapi
 from studio.openapi import DOCS_CSP, DOCUMENT, build_spec, render, to_openapi_30
 
 # Every route of the `api` blueprint, as the document must list it (the docs UI is not one).
@@ -141,6 +142,44 @@ def test_converter_refuses_what_it_cannot_express() -> None:
     pointer = "#/components/schemas/Positive"
     with pytest.raises(ValueError, match=f"`exclusiveMinimum` at {pointer}/properties/count"):
         to_openapi_30(Positive.model_json_schema(), {}, pointer)
+
+
+def _enum(spec: dict[str, Any], schema: dict[str, Any]) -> set[str]:
+    """The allowed values of an enum property, inline or behind a reference."""
+    if "allOf" in schema:
+        schema = schema["allOf"][0]
+    if "$ref" in schema:
+        schema = resolve(spec, schema["$ref"])
+    return set(schema["enum"])
+
+
+def test_a_request_cannot_offer_a_pending_decision(spec: dict[str, Any]) -> None:
+    schemas = spec["components"]["schemas"]
+    asked = _enum(spec, schemas["ReviewIn"]["properties"]["decision"])
+    reported = _enum(spec, schemas["ReportReview"]["properties"]["decision"])
+    assert asked == {"sufficient", "follow_up"}
+    assert reported == {"sufficient", "follow_up", "pending"}
+
+
+def test_a_model_read_and_written_refers_to_its_own_schema_each_way() -> None:
+    class Shared(BaseModel):
+        value: int = Field(validation_alias="value", serialization_alias="result")
+
+    api = Blueprint("api", __name__, url_prefix="/api")
+
+    @api.put("/shared")
+    @openapi.operation(tag="Service", request=Shared, response=Shared, session="none")
+    def put_shared() -> str:
+        return ""
+
+    app = Flask(__name__)
+    app.register_blueprint(api)
+    shared = build_spec(app)
+    put = shared["paths"]["/shared"]["put"]
+    asked = put["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    answered = put["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert set(resolve(shared, asked)["properties"]) == {"value"}
+    assert set(resolve(shared, answered)["properties"]) == {"result"}
 
 
 def test_security_matches_what_the_handlers_require(spec: dict[str, Any]) -> None:

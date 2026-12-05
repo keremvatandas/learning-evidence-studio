@@ -270,7 +270,9 @@ needs in the browsers: `img-src data:` for the icons its stylesheet draws as
 `data:` SVG images, and `style-src-attr 'unsafe-inline'` because WebKit
 enforces the policy against the `style` attributes it renders. Inline
 `<style>` and scripts stay blocked; a Playwright test renders the page in
-all three browsers and fails on any policy violation.
+all three browsers and fails on any policy violation. "Try it out" sends
+`GET /session` under the app's Web Lock, so the docs and the app cannot each
+create a session; a second Playwright test overlaps the two.
 
 ## Decisions and trade-offs
 

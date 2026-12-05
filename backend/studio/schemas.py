@@ -240,13 +240,8 @@ class CompletionOut(ApiModel):
 
 
 class ReviewIn(RequestModel):
-    decision: Annotated[
-        Decision,
-        Field(
-            description="`sufficient` or `follow_up`. `pending` passes the schema but is "
-            "refused with `422` on `decision`: a request cannot record it."
-        ),
-    ]
+    # `pending` is only ever reported, never recorded, so a request cannot name it.
+    decision: Literal[Decision.SUFFICIENT, Decision.FOLLOW_UP]
     note: Annotated[str, Field(max_length=1000)] = ""
     cited_question_ids: list[UUID]
 

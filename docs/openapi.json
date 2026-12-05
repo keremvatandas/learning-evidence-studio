@@ -1543,12 +1543,11 @@
         "additionalProperties": false,
         "properties": {
           "decision": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Decision"
-              }
+            "enum": [
+              "sufficient",
+              "follow_up"
             ],
-            "description": "`sufficient` or `follow_up`. `pending` passes the schema but is refused with `422` on `decision`: a request cannot record it."
+            "type": "string"
           },
           "note": {
             "default": "",

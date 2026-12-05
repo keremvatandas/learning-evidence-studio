@@ -27,7 +27,8 @@ the response, press **Authorize** and paste it into `csrfToken`. Leave
 `sessionCookie` empty: on the same origin the browser sends the real cookie
 itself. Swagger UI on the same origin shares the session with the app's UI
 in that browser, so a write there changes what the app shows, and
-`DELETE /session` is Start over for both.
+`DELETE /session` is Start over for both. Its `GET /session` takes the same
+Web Lock as the app, so the two never start two sessions at once.
 
 ## Conventions
 
@@ -80,9 +81,9 @@ first that fails is reported, in this order:
 - **Approval:** question by question, `questions.N.goalId`, then
   `questions.N.lineEnd`; after all questions, `questions` for a goal without
   one.
-- **Decision:** `decision`; then `citedQuestionIds` for a repeated
-  citation, then for one of another goal, then for the citation the decision
-  needs; then `note`.
+- **Decision:** `citedQuestionIds` for a repeated citation, then for one of
+  another goal, then for the citation the decision needs; then `note`.
+  (`pending` is not a value a request can send; the schema refuses it.)
 
 **Errors** have the body `{"code", "message", "field"?}`. The contract is
 `code` and, on `validation_error`, `field`; `message` is plain English for

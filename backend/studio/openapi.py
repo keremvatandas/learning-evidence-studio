@@ -89,6 +89,9 @@ _SECURITY_SCHEMES = {
 }
 
 SessionUse = Literal["none", "optional", "required"]
+# The `$ref` of each model in the mode it is used in: a model read and written can have a
+# schema each way (different aliases), and each use must point at its own.
+Refs = dict[tuple[type[BaseModel], JsonSchemaMode], str]
 
 
 @dataclass(frozen=True)
@@ -206,7 +209,7 @@ def _path(rule: str) -> tuple[str, list[dict[str, Any]]]:
     return re.sub(r"<(?:(\w+):)?(\w+)>", placeholder, rule.removeprefix(API_PREFIX)), parameters
 
 
-def _schemas(metas: Iterable[Operation]) -> tuple[dict[str, Any], dict[type[BaseModel], str]]:
+def _schemas(metas: Iterable[Operation]) -> tuple[dict[str, Any], Refs]:
     """Return the component schemas and the `$ref` of each request and response model."""
     wanted: dict[tuple[type[BaseModel], JsonSchemaMode], None] = {}
     for meta in metas:
@@ -222,7 +225,7 @@ def _schemas(metas: Iterable[Operation]) -> tuple[dict[str, Any], dict[type[Base
         name: to_openapi_30(schema, defs, f"#/components/schemas/{name}")
         for name, schema in defs.items()
     }
-    return schemas, {model: refs[model, mode]["$ref"] for model, mode in wanted}
+    return schemas, {key: refs[key]["$ref"] for key in wanted}
 
 
 # Keywords pydantic emits that mean the same in OpenAPI 3.0. Anything else is converted
@@ -305,7 +308,7 @@ def _operation(
     meta: Operation,
     method: str,
     parameters: list[dict[str, Any]],
-    refs: dict[type[BaseModel], str],
+    refs: Refs,
 ) -> dict[str, Any]:
     summary, _, details = (inspect.getdoc(view) or "").partition("\n")
     write = method not in ("GET", "HEAD", "OPTIONS")
@@ -320,7 +323,7 @@ def _operation(
     if meta.request is not None:
         item["requestBody"] = {
             "required": True,
-            "content": {"application/json": {"schema": {"$ref": refs[meta.request]}}},
+            "content": {"application/json": {"schema": {"$ref": refs[meta.request, "validation"]}}},
         }
     item["responses"] = _responses(meta, write, bool(parameters), refs)
     item["security"] = {
@@ -339,14 +342,16 @@ def _states(meta: Operation) -> str:
     return "Allowed in state " + ", ".join(f"`{state}`" for state in meta.states) + "."
 
 
-def _responses(
-    meta: Operation, write: bool, path_ids: bool, refs: dict[type[BaseModel], str]
-) -> dict[str, Any]:
+def _responses(meta: Operation, write: bool, path_ids: bool, refs: Refs) -> dict[str, Any]:
     responses: dict[str, Any] = {}
     for status in meta.statuses:
         response: dict[str, Any] = {"description": HTTPStatus(status).phrase}
         if status != HTTPStatus.NO_CONTENT:
-            schema = {"$ref": refs[meta.response]} if meta.response else {"type": "object"}
+            schema = (
+                {"$ref": refs[meta.response, "serialization"]}
+                if meta.response
+                else {"type": "object"}
+            )
             response["content"] = {"application/json": {"schema": schema}}
         responses[str(status)] = response
     codes = []
