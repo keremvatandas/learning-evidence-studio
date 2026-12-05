@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, type RenderResult } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -11,6 +11,7 @@ import {
   type Answer,
 } from './api'
 import {
+  ASSESSMENT_ID,
   drafts,
   makeAssessment,
   makeReport,
@@ -39,6 +40,21 @@ const CONFLICT_NOTICE =
 const invalidState = () =>
   new ApiError(409, 'invalid_state', 'The assessment is not in that state.')
 
+const ENTERED_KEY = 'learning-evidence-studio:entered'
+
+const answered = (questionId: string): Answer => ({
+  questionId,
+  status: 'answered',
+  text: 'Answer',
+  answeredAt: '2026-12-04T09:10:00Z',
+})
+
+/** Unmount and render again, as a reload of the page does. */
+function reloadPage(page: RenderResult) {
+  page.unmount()
+  return render(<App />)
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
 })
@@ -49,12 +65,6 @@ afterEach(() => {
 
 describe('App when an in-place reload lands in the other role’s state', () => {
   it('asks the student to hand the device back before showing the report', async () => {
-    const answered = (questionId: string): Answer => ({
-      questionId,
-      status: 'answered',
-      text: 'Answer',
-      answeredAt: '2026-12-04T09:10:00Z',
-    })
     sessionIn(
       makeAssessment({
         state: 'interview',
@@ -151,5 +161,143 @@ describe('App when an in-place reload lands in the other role’s state', () => 
       }),
     ).toHaveFocus()
     expect(screen.getByText(drafts[0].prompt)).toBeInTheDocument()
+  })
+})
+
+describe('App after a reload of the page', () => {
+  it('keeps the hand-back screen until the teacher opens the review', async () => {
+    sessionIn(
+      makeAssessment({
+        state: 'interview',
+        revision: 2,
+        questions,
+        answers: [Q1, Q2, Q3].map(answered),
+      }),
+    )
+    vi.mocked(completeInterview).mockResolvedValue({
+      state: 'review',
+      revision: 3,
+    })
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+    const user = userEvent.setup()
+    let page = render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Finish interview' }),
+    )
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Hand the device back to your teacher',
+    })
+
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    page = reloadPage(page)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device back to your teacher',
+      }),
+    ).toBeInTheDocument()
+    expect(getReport).not.toHaveBeenCalled()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Open teacher review' }),
+    )
+    await screen.findByRole('heading', { level: 1, name: 'Evidence report' })
+    reloadPage(page)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Open teacher review' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the hand-over screen until the student starts', async () => {
+    sessionIn(makeAssessment())
+    vi.mocked(draftQuestions).mockResolvedValue({
+      mode: 'offline',
+      questions: drafts,
+    })
+    vi.mocked(approveQuestions).mockResolvedValue({
+      state: 'interview',
+      revision: 2,
+      questions,
+    })
+    const user = userEvent.setup()
+    let page = render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Review question drafts' }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Approve and start interview',
+      }),
+    )
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Hand the device to the student',
+    })
+
+    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    page = reloadPage(page)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Hand the device to the student',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(drafts[0].prompt)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Start interview' }))
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Assessment interview',
+    })
+    reloadPage(page)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Assessment interview',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(drafts[0].prompt)).toBeInTheDocument()
+  })
+
+  it('ignores a remembered step of another assessment', async () => {
+    localStorage.setItem(
+      ENTERED_KEY,
+      JSON.stringify({
+        id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        state: 'interview',
+      }),
+    )
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['text that is not JSON', '{not json'],
+    ['a value that is not a record', '42'],
+    ['an unknown state', JSON.stringify({ id: ASSESSMENT_ID, state: 'done' })],
+  ])('ignores %s in storage', async (_, stored) => {
+    localStorage.setItem(ENTERED_KEY, stored)
+    sessionIn(makeAssessment({ state: 'review', revision: 3, questions }))
+    vi.mocked(getReport).mockResolvedValue(makeReport())
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
+    ).toBeInTheDocument()
   })
 })

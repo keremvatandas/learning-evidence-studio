@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { useAction } from '../../useAction'
 import './FinishConfirm.css'
@@ -22,7 +22,8 @@ export function FinishConfirm({
   const { run, pending: busy, error } = useAction()
   const headingRef = useRef<HTMLHeadingElement>(null)
 
-  useEffect(() => {
+  // In the commit, as ViewHeading does: never shown without focus.
+  useLayoutEffect(() => {
     if (focusOnMount) headingRef.current?.focus()
   }, [focusOnMount])
 

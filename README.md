@@ -26,7 +26,10 @@ The app runs on one device that changes hands twice.
 
 Between the steps a handoff screen asks for the device to be passed on before
 the next person's screen opens. It is a reminder, not access control: the
-session is supervised, and reloading the page opens the current step directly.
+session is supervised. The browser remembers which step was last opened, so
+reloading a handoff screen normally shows it again. It does not hold once another
+tab of the same browser has moved on, when the browser's storage is cleared or
+unavailable, or in another browser.
 
 A decision has to be backed by what the student actually wrote:
 
@@ -81,11 +84,12 @@ make dev     # API on :8000 and Vite on :5173, both reloading; Ctrl-C stops both
 ports 8000 and 5173, so stop the container first if it is running.
 
 The browser journey starts its own servers on the same two ports, so stop
-`make dev` and the container before running it. It needs Playwright's Chromium
-once (on Linux add `--with-deps` after `install` for the system libraries):
+`make dev` and the container before running it. It runs in Playwright's
+Chromium, Firefox and WebKit, which it needs once (on Linux add `--with-deps`
+after `install` for the system libraries):
 
 ```bash
-(cd frontend && npx playwright install chromium)
+(cd frontend && npx playwright install chromium firefox webkit)
 ```
 
 ```bash
@@ -136,6 +140,9 @@ it to `.env` to override the defaults.
   expires on its own, while access depends on the browser's session cookie:
   once the browser drops it, the data stays stored but can no longer be opened.
   `docker compose down -v` removes the volume with every session.
+- The browser also keeps one small record in its local storage: the id of the
+  assessment and the step last opened on this device, so that a reload does
+  not skip a handoff screen. **Start over** removes it.
 - The app makes no requests to other services and has no analytics.
 
 ## Limits of this prototype
@@ -148,8 +155,9 @@ it to `.env` to override the defaults.
   page asks first).
 - Input is limited in size: source text up to 32 KiB (UTF-8), an answer up to
   4000 characters, a whole request up to 64 KiB.
-- Exercised with SQLite and Chromium only. Not exercised: PostgreSQL, other
-  browsers, a real screen reader, a real printout.
+- Exercised with SQLite only. The browser journey runs in Playwright's builds
+  of Chromium, Firefox and WebKit, not in real Safari or mobile browsers. Not
+  exercised: PostgreSQL, a real screen reader, a real printout.
 
 ## Research basis
 

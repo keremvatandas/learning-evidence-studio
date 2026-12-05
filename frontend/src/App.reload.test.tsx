@@ -25,7 +25,7 @@ import {
   Q1,
   questions,
 } from './test/fixtures'
-import { freshSession, sessionIn } from './test/session'
+import { freshSession, loadApplied, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -213,7 +213,7 @@ describe('App when a conflict reload returns an assessment in setup', () => {
       const approve = { name: 'Approve and start interview' }
       await user.click(screen.getByRole('button', approve))
       await vi.waitFor(() => expect(getAssessment).toHaveBeenCalledTimes(2))
-      await act(async () => {})
+      await loadApplied()
 
       const setup = { level: 1, name: 'Set up an assessment' }
       expect(screen.queryByRole('heading', setup) === null).toBe(kept)

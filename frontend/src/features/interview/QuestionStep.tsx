@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError,
   saveAnswer,
@@ -45,7 +45,8 @@ export function QuestionStep({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const ids = useId()
 
-  useEffect(() => {
+  // In the commit, as ViewHeading does: never shown without focus.
+  useLayoutEffect(() => {
     if (focusOnMount) headingRef.current?.focus()
   }, [focusOnMount])
 

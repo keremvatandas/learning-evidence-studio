@@ -1,4 +1,5 @@
-import { vi } from 'vitest'
+import { screen, waitFor } from '@testing-library/react'
+import { expect, vi } from 'vitest'
 import { getAssessment, getExample, getSession, type Assessment } from '../api'
 import { example } from './fixtures'
 
@@ -18,4 +19,14 @@ export function sessionIn(assessment: Assessment) {
     assessment: { id, state, revision },
   })
   vi.mocked(getAssessment).mockResolvedValue(assessment)
+}
+
+/**
+ * Waits until the shell applied its in-place load. Start over is disabled
+ * from the action that conflicted until that load settles.
+ */
+export async function loadApplied() {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled(),
+  )
 }
