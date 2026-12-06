@@ -100,8 +100,8 @@ def test_an_edited_set_of_three_starts_the_interview(
 ) -> None:
     created = create_example(client, csrf)
     q1, q2, q3 = _drafts(client, csrf, created).get_json()["questions"]
-    added = q1 | {"factor": "application", "prompt": "Change line 4.", "lineStart": 4}
-    edited = [q2 | {"prompt": "What would you retry?"}, q3, added]  # four, Q1 removed
+    added = q1 | {"prompt": "What does this branch return?", "lineStart": 4}
+    edited = [q2 | {"prompt": "What would you retry?"}, q3, added]
 
     response = client.put(
         _url(created, "/interview"), json={"revision": 1, "questions": edited}, headers=csrf

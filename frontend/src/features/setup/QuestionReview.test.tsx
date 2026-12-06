@@ -45,6 +45,7 @@ function renderReview(
         assessment={assessment}
         mode={mode}
         questions={current}
+        onGenerated={vi.fn()}
         onChange={setCurrent}
         onApproved={onApproved}
         onBack={onBack}
@@ -103,10 +104,17 @@ describe('QuestionReview', () => {
 
   it('approves exactly what is on screen', async () => {
     vi.mocked(approveQuestions).mockResolvedValue(started)
-    const { user, onApproved } = renderReview()
+    const suggested: DraftQuestion = {
+      ...drafts[1],
+      difficulty: 'basic',
+      factor: 'situated_understanding',
+    }
+    const { user, onApproved } = renderReview([drafts[0], suggested, drafts[2]])
 
+    expect(control('Q2', 'Difficulty')).toHaveValue('basic')
     await user.selectOptions(control('Q2', 'Learning goal'), G1)
-    await user.selectOptions(control('Q2', 'Factor'), 'Self-evaluation')
+    await user.selectOptions(control('Q2', 'Factor'), 'Application')
+    await user.selectOptions(control('Q2', 'Difficulty'), 'Advanced')
     await user.clear(control('Q2', 'Question'))
     await user.type(control('Q2', 'Question'), 'What would you retry?')
     await user.clear(control('Q2', 'First line'))
@@ -119,7 +127,8 @@ describe('QuestionReview', () => {
       drafts[0],
       {
         goalId: G1,
-        factor: 'self_evaluation',
+        factor: 'application',
+        difficulty: 'advanced',
         prompt: 'What would you retry?',
         lineStart: 1,
         lineEnd: 5,
@@ -215,6 +224,12 @@ describe('QuestionReview', () => {
     expect(screen.getByText('Q2 needs question text.')).toBeInTheDocument()
 
     await user.type(control('Q2', 'Question'), 'What would you retry?')
+    expect(
+      screen.getByText('Add questions for: Application and Self-evaluation.'),
+    ).toBeVisible()
+    expect(screen.getByRole('button', approve)).toBeDisabled()
+    await user.selectOptions(control('Q2', 'Factor'), 'Application')
+    await user.selectOptions(control('Q3', 'Factor'), 'Self-evaluation')
     expect(screen.getByText('Ready to approve.')).toBeInTheDocument()
     expect(screen.getByRole('button', approve)).toBeEnabled()
   })
@@ -359,6 +374,8 @@ describe('QuestionReview', () => {
       await user.click(screen.getByRole('button', { name: 'Add question' }))
       await user.keyboard(prompt)
     }
+    await user.selectOptions(control('Q2', 'Factor'), 'Application')
+    await user.selectOptions(control('Q3', 'Factor'), 'Self-evaluation')
     await user.click(screen.getByRole('button', approve))
 
     expect(approveQuestions).toHaveBeenCalledWith(assessment.id, 2, [
@@ -371,14 +388,14 @@ describe('QuestionReview', () => {
       },
       {
         goalId: G2,
-        factor: 'knowledge',
+        factor: 'application',
         prompt: 'What would you retry?',
         lineStart: 1,
         lineEnd: 1,
       },
       {
         goalId: G1,
-        factor: 'knowledge',
+        factor: 'self_evaluation',
         prompt: 'Why?',
         lineStart: 1,
         lineEnd: 1,

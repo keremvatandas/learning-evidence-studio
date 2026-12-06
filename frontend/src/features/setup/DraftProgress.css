@@ -1,0 +1,57 @@
+.draft-controls {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.draft-controls .actions {
+  margin-top: 0;
+}
+
+.draft-progress {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-quote-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-large);
+}
+
+.draft-progress__title {
+  margin: 0;
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.draft-progress__track {
+  height: 0.25rem;
+  overflow: hidden;
+  background: var(--color-primary);
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .draft-progress__track {
+    background: var(--color-border);
+  }
+
+  .draft-progress__track::after {
+    display: block;
+    width: 35%;
+    height: 100%;
+    background: var(--color-primary);
+    border-radius: inherit;
+    animation: draft-progress-slide 1.6s ease-in-out infinite alternate;
+    content: '';
+  }
+
+  @keyframes draft-progress-slide {
+    from {
+      transform: translateX(0);
+    }
+
+    to {
+      transform: translateX(186%);
+    }
+  }
+}

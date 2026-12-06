@@ -80,6 +80,36 @@ assessment = Table(
     Column("created_at", UtcDateTime, nullable=False),
 )
 
+# Additive tables for existing version-2 databases. No existing row changes shape.
+student_access = Table(
+    "student_access",
+    metadata,
+    Column("assessment_id", ForeignKey("assessment.id", ondelete="CASCADE"), primary_key=True),
+    Column("code_hash", String(64), unique=True),
+    Column("expires_at", UtcDateTime, nullable=False),
+)
+
+student_session = Table(
+    "student_session",
+    metadata,
+    Column("session_id", ForeignKey("session.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "assessment_id",
+        ForeignKey("student_access.assessment_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    ),
+)
+
+teacher_ai_settings = Table(
+    "teacher_ai_settings",
+    metadata,
+    Column("teacher_id", ForeignKey("teacher.id", ondelete="CASCADE"), primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("model", String(128)),
+    Column("encrypted_key", Text, nullable=False),
+)
+
 goal = Table(
     "goal",
     metadata,
@@ -102,6 +132,13 @@ question = Table(
     Column("line_start", Integer, nullable=False),
     Column("line_end", Integer, nullable=False),
     UniqueConstraint("assessment_id", "position"),
+)
+
+question_difficulty = Table(
+    "question_difficulty",
+    metadata,
+    Column("question_id", ForeignKey("question.id", ondelete="CASCADE"), primary_key=True),
+    Column("difficulty", String(16), nullable=False),
 )
 
 answer = Table(

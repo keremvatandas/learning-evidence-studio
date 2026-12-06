@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LoginView } from './features/auth/LoginView'
 import { DashboardView } from './features/dashboard/DashboardView'
+import { AISettingsView } from './features/settings/AISettingsView'
+import { StudentView } from './features/student/StudentView'
 import { navigate, useRoute } from './router'
 import { Workspace } from './Workspace'
 import './App.css'
@@ -16,10 +18,14 @@ export default function App() {
       return <LoginView />
     case 'assessments':
       return <DashboardView />
+    case 'student':
+      return <StudentView />
+    case 'teacher-settings':
+      return <AISettingsView />
     case 'workspace':
       return <WorkspaceRoute id={route.id} />
     case 'home':
-      return <Redirect to="/assessments" />
+      return <Redirect to="/login" />
   }
 }
 

@@ -22,7 +22,7 @@ import {
   Q3,
   questions,
 } from './test/fixtures'
-import { sessionIn } from './test/session'
+import { sessionIn, supervisedSessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -125,7 +125,7 @@ describe('App header on the student’s screens', () => {
       text: 'Answer',
       answeredAt: '2026-12-04T09:10:00Z',
     })
-    sessionIn(
+    supervisedSessionIn(
       makeAssessment({
         state: 'interview',
         revision: 2,

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   completeInterview,
+  saveAnswer,
   type Answer,
   type Assessment,
   type Completion,
@@ -15,10 +16,17 @@ import './InterviewView.css'
 interface Props {
   assessment: Assessment
   onCompleted: (completion: Completion) => void
+  persistAnswer?: typeof saveAnswer
+  submitInterview?: typeof completeInterview
 }
 
 /** One question at a time, then a confirmation; index N is the confirmation. */
-export function InterviewView({ assessment, onCompleted }: Props) {
+export function InterviewView({
+  assessment,
+  onCompleted,
+  persistAnswer = saveAnswer,
+  submitInterview = completeInterview,
+}: Props) {
   const { questions } = assessment
   // A local copy of what the server has stored, updated after each save.
   const [answers, setAnswers] = useState(
@@ -49,7 +57,7 @@ export function InterviewView({ assessment, onCompleted }: Props) {
   }
 
   async function finish() {
-    onCompleted(await completeInterview(assessment.id, assessment.revision))
+    onCompleted(await submitInterview(assessment.id, assessment.revision))
   }
 
   const question = questions[index]
@@ -77,6 +85,7 @@ export function InterviewView({ assessment, onCompleted }: Props) {
           <QuestionStep
             key={question.id}
             assessmentId={assessment.id}
+            persistAnswer={persistAnswer}
             question={question}
             goal={goal}
             text={

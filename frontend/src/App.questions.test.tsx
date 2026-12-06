@@ -141,7 +141,7 @@ describe('App while the teacher edits the questions', () => {
     )
     await screen.findByRole('heading', {
       level: 1,
-      name: 'Hand the device to the student',
+      name: 'Student sign-in',
     })
     expect(leaveBlocked()).toBe(false)
   })

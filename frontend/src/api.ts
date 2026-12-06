@@ -15,7 +15,13 @@ export class ApiError extends Error {
 }
 
 export type AssessmentState = 'setup' | 'interview' | 'review'
-export type Factor = 'knowledge' | 'application' | 'self_evaluation'
+export type Factor =
+  | 'knowledge'
+  | 'application'
+  | 'process_continuity'
+  | 'self_evaluation'
+  | 'situated_understanding'
+export type Difficulty = 'basic' | 'intermediate' | 'advanced'
 export type AnswerStatus = 'answered' | 'skipped'
 export type Decision = 'sufficient' | 'follow_up' | 'pending'
 
@@ -32,6 +38,22 @@ export interface Session {
   csrfToken: string
   /** Null until a teacher signs in. */
   teacher: Teacher | null
+  student?: { assessmentId: string } | null
+  registrationOpen?: boolean
+}
+
+export type AIProvider = 'openai' | 'anthropic' | 'minimax'
+
+export interface AISettings {
+  provider: AIProvider
+  model: string
+  source: 'teacher' | 'server' | 'disabled'
+}
+
+export interface AISettingsInput {
+  provider: AIProvider
+  model: string | null
+  apiKey?: string
 }
 
 /** One row of "Your assessments", with what deleting it removes. */
@@ -73,6 +95,7 @@ export interface DraftQuestion {
   prompt: string
   lineStart: number
   lineEnd: number
+  difficulty?: Difficulty
 }
 
 export interface Question extends DraftQuestion {
@@ -104,8 +127,9 @@ export interface Assessment {
 }
 
 export interface Drafts {
-  mode: 'offline' | 'manual'
+  mode: 'offline' | 'manual' | 'ai'
   questions: DraftQuestion[]
+  aiAvailable?: boolean
 }
 
 export interface InterviewStarted {
@@ -155,6 +179,7 @@ export interface ReportQuestion {
   prompt: string
   lineStart: number
   lineEnd: number
+  difficulty?: Difficulty
   answer: ReportAnswer
 }
 
@@ -229,24 +254,70 @@ async function readSession(): Promise<Session> {
 
 /** Sign in; the server replaces the session, so its new token is kept. */
 export function login(email: string, password: string): Promise<Session> {
-  return signIn('/auth/login', email, password)
+  return signIn('/auth/login', { email, password })
 }
 
 /** Create a teacher account and sign in to it. */
 export function register(email: string, password: string): Promise<Session> {
-  return signIn('/auth/register', email, password)
+  return signIn('/auth/register', { email, password })
 }
 
-async function signIn(
-  path: string,
-  email: string,
-  password: string,
-): Promise<Session> {
+export function loginStudent(code: string): Promise<Session> {
+  return signIn('/auth/student', { code })
+}
+
+async function signIn(path: string, input: object): Promise<Session> {
   return withSessionLock(async () => {
-    const session = await write<Session>(path, 'POST', { email, password })
+    const session = await write<Session>(path, 'POST', input)
     csrfToken = session.csrfToken
     return session
   })
+}
+
+export function getAISettings(): Promise<AISettings> {
+  return request('/teacher/settings/ai')
+}
+
+export function saveAISettings(input: AISettingsInput): Promise<AISettings> {
+  return write('/teacher/settings/ai', 'PUT', input)
+}
+
+export function resetAISettings(): Promise<AISettings> {
+  return request('/teacher/settings/ai', { method: 'DELETE' })
+}
+
+export function testAIConnection(): Promise<void> {
+  return request('/teacher/settings/ai/test', {
+    method: 'POST',
+    signal: AbortSignal.timeout(AI_DRAFT_TIMEOUT_MS),
+  })
+}
+
+export function copyAssessmentForStudent(id: string): Promise<Assessment> {
+  return request(`/assessments/${id}/copy`, { method: 'POST' })
+}
+
+export function createStudentCode(
+  id: string,
+): Promise<{ code: string; expiresAt: string }> {
+  return request(`/assessments/${id}/student-code`, { method: 'POST' })
+}
+
+export function getStudentAssessment(): Promise<Assessment> {
+  return request('/student/assessment')
+}
+
+export function saveStudentAnswer(
+  questionId: string,
+  input: AnswerInput,
+): Promise<Answer> {
+  return write(`/student/answers/${questionId}`, 'PUT', input)
+}
+
+export function completeStudentInterview(
+  revision: number,
+): Promise<Completion> {
+  return write('/student/completion', 'PUT', { revision, confirmSkipped: true })
 }
 
 /** Sign out; the next getSession() starts an anonymous session. */
@@ -313,11 +384,17 @@ export function getAssessment(id: string): Promise<Assessment> {
   return request<Assessment>(`/assessments/${id}`)
 }
 
-export function draftQuestions(id: string, revision: number): Promise<Drafts> {
-  return write<Drafts>(`/assessments/${id}/drafts`, 'POST', {
-    revision,
-    mode: 'offline',
-  })
+export function draftQuestions(
+  id: string,
+  revision: number,
+  mode: 'offline' | 'ai' = 'offline',
+): Promise<Drafts> {
+  return write<Drafts>(
+    `/assessments/${id}/drafts`,
+    'POST',
+    { revision, mode },
+    mode === 'ai' ? AbortSignal.timeout(AI_DRAFT_TIMEOUT_MS) : undefined,
+  )
 }
 
 export function approveQuestions(
@@ -372,9 +449,15 @@ export function saveReview(
  * waits on.
  */
 const REQUEST_TIMEOUT_MS = 15_000
+const AI_DRAFT_TIMEOUT_MS = 30_000
 
-function write<T>(path: string, method: string, body: unknown): Promise<T> {
-  return request<T>(path, { method, body: JSON.stringify(body) })
+function write<T>(
+  path: string,
+  method: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  return request<T>(path, { method, body: JSON.stringify(body), signal })
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {

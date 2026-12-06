@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ApiError,
@@ -19,9 +13,11 @@ import { ErrorAlert } from '../../components/ErrorAlert'
 import { SourcePanel } from '../../components/SourcePanel'
 import { ViewHeading } from '../../components/ViewHeading'
 import { goalLabel } from '../../labels'
+import { Link } from '../../router'
 import { useAction } from '../../useAction'
 import { useFieldErrors } from '../../useFieldErrors'
 import { useLeaveWarning } from '../../useLeaveWarning'
+import { DraftProgress } from './DraftProgress'
 import {
   mergeSetup,
   sameSetup,
@@ -32,6 +28,7 @@ import {
 } from './mergeSetup'
 import './SetupView.css'
 
+type DraftMode = 'offline' | 'ai'
 const MAX_GOALS = 3
 const FIELDS = new Set(['title', 'sourceFilename', 'sourceText'])
 const FIELD_LABELS: Record<SetupField, string> = {
@@ -61,6 +58,7 @@ interface Props {
   assessment: Assessment | null
   /** True when questions prepared for the stored setup would be discarded. */
   discardsQuestions?: boolean
+  editedQuestions?: boolean
   /** The assessment as stored by a create or a setup save, right away. */
   onStored: (assessment: Assessment) => void
   /** Drafts for the stored revision of the assessment. */
@@ -79,6 +77,7 @@ export function SetupView({
   content,
   assessment,
   discardsQuestions = false,
+  editedQuestions = false,
   onStored,
   onDrafted,
   onCreatedElsewhere,
@@ -93,7 +92,8 @@ export function SetupView({
   const [createdFrom, setCreatedFrom] = useState<AssessmentInput[]>([])
   const [initial] = useState(() => setupInput(content))
   const [form, setForm] = useState(initial)
-  const [step, setStep] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [lastMode, setLastMode] = useState<DraftMode>('offline')
   // The stored assessment the form last took in. What a newer one changed
   // since was changed in another tab or window; the form's own saves are
   // recorded in submit, so they never count as such a change.
@@ -145,6 +145,8 @@ export function SetupView({
     if (conflictMerges > 0) firstNoticeRef.current?.focus()
   }, [conflictMerges])
   const { run, pending: busy, error, clearError } = useAction()
+  const aiPhase =
+    busy && lastMode === 'ai' ? (saving ? 'saving' : 'generating') : undefined
   // A late answer must not move a teacher who has left this form.
   const mounted = useRef(false)
   useEffect(() => {
@@ -202,9 +204,15 @@ export function SetupView({
     document.getElementById(fields.id(control))?.focus()
   }
 
-  function submit(event?: FormEvent) {
-    event?.preventDefault()
+  function submit(mode: DraftMode) {
     const input = form
+    if (
+      mode === 'ai' &&
+      editedQuestions &&
+      !window.confirm('Replace your question edits with new AI drafts?')
+    )
+      return
+    setLastMode(mode)
     /** The form's own write: taken in as seen, never merged as a change. */
     const stored = (current: Assessment) => {
       // A result that arrives after a newer load was taken in stays older.
@@ -217,7 +225,7 @@ export function SetupView({
     }
     void run(
       async () => {
-        setStep('Saving the setup…')
+        setSaving(true)
         // Each stored result goes to the shell at once: if drafting then
         // fails, a retry starts from it instead of writing again.
         let current = assessment
@@ -248,9 +256,13 @@ export function SetupView({
           current = await saveSetup(current.id, current.revision, input)
           stored(current)
         }
-        setStep('Preparing question drafts…')
+        setSaving(false)
         const { id, revision } = current
-        onDrafted({ id, revision }, await draftQuestions(id, revision))
+        const drafted =
+          mode === 'ai'
+            ? await draftQuestions(id, revision, 'ai')
+            : await draftQuestions(id, revision)
+        onDrafted({ id, revision }, drafted)
       },
       { changesState: assessment === null || !sameSetup(assessment, input) },
     )
@@ -313,7 +325,61 @@ export function SetupView({
         Check the assignment and the goals, review the questions, hand the
         device to the student, then decide on each goal from the answers.
       </p>
-      <form onSubmit={submit} noValidate>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit('offline')
+        }}
+        noValidate
+      >
+        <div className="draft-controls">
+          <div className="actions">
+            <button
+              type="button"
+              className="button"
+              disabled={busy || conflicted.length > 0}
+              aria-describedby={`${fields.id('ai-note')} ${fields.id('status')}`}
+              onClick={() => submit('ai')}
+            >
+              Generate with AI
+            </button>
+            <button
+              type="submit"
+              className="button button--secondary"
+              disabled={busy || conflicted.length > 0}
+              aria-describedby={fields.id('status')}
+            >
+              Review question drafts
+            </button>
+            <Link to="/teacher/settings">AI settings</Link>
+          </div>
+          <p id={fields.id('ai-note')} className="meta">
+            AI generation sends the submission text and learning goals to the
+            configured provider.
+          </p>
+          <DraftProgress id={fields.id('status')} phase={aiPhase}>
+            {busy
+              ? saving
+                ? 'Saving the setup…'
+                : 'Preparing question drafts…'
+              : conflicted.length > 0
+                ? `Choose which version to keep: ${LIST.format(conflicted.map((field) => FIELD_LABELS[field]))}.`
+                : ''}
+          </DraftProgress>
+          {error !== null && !fields.shown && (
+            <ErrorAlert
+              error={error}
+              // Retrying would save over a version the teacher has not chosen.
+              retryDisabled={conflicted.length > 0}
+              onRetry={() => submit(lastMode)}
+            />
+          )}
+          {discardsQuestions && (
+            <p className="meta">
+              Saving changes here discards the questions you prepared.
+            </p>
+          )}
+        </div>
         <div className="two-column">
           <section className="card" aria-labelledby={fields.id('heading')}>
             <h2 id={fields.id('heading')} className="card-title">
@@ -435,36 +501,6 @@ export function SetupView({
             text={form.sourceText}
           />
         </div>
-        {error !== null && !fields.shown && (
-          <ErrorAlert
-            error={error}
-            // Retrying would save over a version the teacher has not chosen.
-            retryDisabled={conflicted.length > 0}
-            onRetry={() => submit()}
-          />
-        )}
-        <div className="actions">
-          <button
-            type="submit"
-            className="button"
-            disabled={busy || conflicted.length > 0}
-            aria-describedby={fields.id('status')}
-          >
-            Review question drafts
-          </button>
-          <p id={fields.id('status')} role="status" className="live-status">
-            {busy
-              ? step
-              : conflicted.length > 0
-                ? `Choose which version to keep: ${LIST.format(conflicted.map((field) => FIELD_LABELS[field]))}.`
-                : ''}
-          </p>
-        </div>
-        {discardsQuestions && (
-          <p className="meta">
-            Saving changes here discards the questions you prepared.
-          </p>
-        )}
       </form>
     </>
   )

@@ -13,7 +13,20 @@ class Factor(StrEnum):
 
     KNOWLEDGE = "knowledge"
     APPLICATION = "application"
+    PROCESS_CONTINUITY = "process_continuity"
     SELF_EVALUATION = "self_evaluation"
+    SITUATED_UNDERSTANDING = "situated_understanding"
+
+
+class Difficulty(StrEnum):
+    """The thinking a question asks for relative to the learning goal."""
+
+    BASIC = "basic"
+    INTERMEDIATE = "intermediate"
+    ADVANCED = "advanced"
+
+
+REQUIRED_FACTORS = (Factor.KNOWLEDGE, Factor.APPLICATION, Factor.SELF_EVALUATION)
 
 
 class AnswerStatus(StrEnum):
@@ -77,6 +90,14 @@ def validate_question_set(
             raise _invalid(f"{path}.lineEnd", "The range goes beyond the source.")
     if set(goal_ids) - {draft.goal_id for draft in drafts}:
         raise _invalid("questions", "Every goal needs at least one question.")
+    factors = {draft.factor for draft in drafts}
+    missing = [
+        factor.replace("_", "-").capitalize()
+        for factor in REQUIRED_FACTORS
+        if factor not in factors
+    ]
+    if missing:
+        raise _invalid("questions", f"Add questions for these factors: {', '.join(missing)}.")
 
 
 def validate_answer(status: AnswerStatus, text: str) -> None:

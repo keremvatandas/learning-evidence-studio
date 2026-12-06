@@ -11,6 +11,7 @@ from sqlalchemy import select
 from studio.app import create_app
 from studio.db import read_transaction
 from studio.tables import SCHEMA_VERSION, schema_version
+from tests.conftest import approve_example, start_session
 
 
 def _tables(path: Path) -> set[str]:
@@ -34,6 +35,31 @@ def test_a_database_of_this_version_opens_again(tmp_path: Path) -> None:
 
     with reopened.app_context(), read_transaction() as conn:
         assert conn.execute(select(schema_version.c.version)).scalars().all() == [2]
+
+
+def test_existing_v2_assessments_survive_additive_upgrades(tmp_path: Path) -> None:
+    path = tmp_path / "studio.db"
+    config = {"DATABASE_URL": f"sqlite:///{path}", "AI_API_KEY": None}
+    original = create_app(config).test_client()
+    saved = approve_example(original, start_session(original))
+    cookie = original.get_cookie("studio_session")
+    assert cookie is not None
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DROP TABLE student_session")
+        conn.execute("DROP TABLE student_access")
+        conn.execute("DROP TABLE teacher_ai_settings")
+        conn.execute("DROP TABLE question_difficulty")
+
+    upgraded = create_app(config).test_client()
+    upgraded.set_cookie("studio_session", cookie.value)
+
+    assert upgraded.get(f"/api/assessments/{saved['id']}").get_json() == saved
+    assert {
+        "student_session",
+        "student_access",
+        "teacher_ai_settings",
+        "question_difficulty",
+    } <= _tables(path)
 
 
 def test_a_v1_database_stops_start_up_and_is_left_unchanged(tmp_path: Path) -> None:

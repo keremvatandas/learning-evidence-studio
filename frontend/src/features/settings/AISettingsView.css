@@ -1,0 +1,18 @@
+.ai-connections {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-connections li {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius);
+}
+
+.ai-settings-field + .ai-settings-field {
+  margin-top: var(--space-4);
+}

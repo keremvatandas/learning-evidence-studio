@@ -8,6 +8,7 @@ import {
   type Session,
 } from '../api'
 import { example, TEACHER } from './fixtures'
+import { rememberEntered } from '../enteredStorage'
 
 // For tests that mock '../api': the address and what the next loads return.
 
@@ -34,6 +35,12 @@ export function sessionIn(assessment: Assessment) {
   at(`/assessments/${assessment.id}`)
   vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
   vi.mocked(getAssessment).mockResolvedValue(assessment)
+}
+
+/** A supervised interview which the teacher has already started on this device. */
+export function supervisedSessionIn(assessment: Assessment) {
+  sessionIn(assessment)
+  rememberEntered({ id: assessment.id, state: 'interview' })
 }
 
 /**

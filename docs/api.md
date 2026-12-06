@@ -19,12 +19,12 @@ description and docstring and from the pydantic models. Read it as:
 `make openapi` rewrites the committed copy; a backend test fails when it
 differs from what the code produces. The version is 3.0 because the Swagger
 UI that `swagger-ui-bundle` ships (4.15.5) does not read 3.1. Operations are
-grouped into Session, Assessments, Setup, Interview, Report and Service.
+grouped into Session, Settings, Student, Assessments, Setup, Interview, Report and Service.
 
 **Trying a write in Swagger UI.** Run `GET /session`, copy `csrfToken` from
 the response and paste it into `csrfToken` under **Authorize**. Leave
 `sessionCookie` blank. The browser sends the cookie automatically. If
-`teacher` is `null`, run `POST /auth/register` or `POST /auth/login`. Replace
+`teacher` is `null`, run `POST /auth/login` with a provisioned account. Replace
 the value under **Authorize** with the new `csrfToken` from that response
 before making assessment requests. Swagger UI and the app share the browser
 session and use the same Web Lock for session loads and account changes.
@@ -41,7 +41,28 @@ session and use the same Web Lock for session loads and account changes.
   `teacher`. `teacher` is `null` before sign-in. Registration and sign-in
   replace the cookie and CSRF token. Use both replacements in subsequent
   requests. `POST /api/auth/logout` invalidates the session. Assessments
-  stay with the teacher account. API responses carry `Cache-Control: no-store`.
+  stay with the teacher account. Anonymous sessions expire after 30 minutes.
+  Signed-in sessions expire after eight hours. `registrationOpen: false`
+  indicates that `POST /api/auth/register` returns `403 registration_closed`.
+  API responses carry `Cache-Control: no-store`.
+- **Student sign-in.** A teacher can create a code with
+  `POST /api/assessments/{assessmentId}/student-code` once the questions are
+  approved and before any answers or skips are saved. `POST /api/auth/student`
+  checks the same condition, consumes the code, rotates the session and
+  returns `student.assessmentId`. Student requests use `/api/student` and
+  operate only on that assessment. The teacher endpoints require a teacher
+  session. `POST /api/assessments/{assessmentId}/copy` creates a separate
+  assessment with the same assignment and goals. Previously approved questions
+  carry over when they meet the current approval rules. The copy starts with
+  empty answers, decisions and student access.
+- **Teacher settings.** `GET /api/teacher/settings/ai` returns the provider,
+  model and configuration source. `PUT` accepts an API key to configure a
+  provider. Omit the key to keep the current key for the same provider.
+  `DELETE` removes the teacher's settings and restores the server default.
+  `POST /api/teacher/settings/ai/test` verifies the saved configuration
+  against a built-in sample using the same provider limits as drafting.
+  AI failures may return `503 ai_auth_failed`, `503 ai_quota_exceeded`,
+  `503 ai_model_unavailable` or `503 ai_unavailable`.
 - **CSRF.** Every request that matches a route with a method other than GET,
   HEAD or OPTIONS must send `X-CSRF-Token`. A missing or wrong token, or a
   session revoked before an assessment operation begins, returns `403 csrf_failed`.
@@ -50,6 +71,14 @@ session and use the same Web Lock for session loads and account changes.
   drafting send the revision the client last saw; any other value answers
   `409 stale_revision` and changes nothing. Answers and decisions carry none:
   the last write wins.
+- **Drafting.** `POST /api/assessments/{assessmentId}/drafts` with `mode: "offline"`
+  uses the built-in questions where they fit. If `aiAvailable` is `true`, a
+  teacher can request `mode: "ai"` at the same revision. The response carries
+  validated proposals for the teacher to edit. AI proposals include
+  `difficulty` (`basic`, `intermediate` or `advanced`). Approval can supply
+  the teacher's chosen level, and the assessment and report carry it when set.
+  `503 ai_unavailable` leaves
+  the stored setup and current drafts available for manual review.
 - **Client ids.** The client creates the assessment with
   `PUT /api/assessments/{assessmentId}` and a random UUID of its choice;
   repeating the request returns the stored assessment. A create with an id
@@ -84,7 +113,7 @@ first that fails is reported, in this order:
 
 - **Approval:** question by question, `questions.N.goalId`, then
   `questions.N.lineEnd`; after all questions, `questions` for a goal without
-  one.
+  one or a missing required factor (knowledge, application or self-evaluation).
 - **Decision:** `citedQuestionIds` for a repeated citation, then for one of
   another goal, then for the citation the decision needs; then `note`.
   (`pending` is not a value a request can send; the schema refuses it.)

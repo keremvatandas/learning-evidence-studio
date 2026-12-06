@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup dev lint typecheck test build check e2e openapi
+.PHONY: help setup setup-demo dev lint typecheck test build check e2e openapi
 
 help: ## List the available targets
 	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
@@ -7,6 +7,9 @@ help: ## List the available targets
 setup: ## Install backend (incl. dev group) and frontend dependencies
 	cd backend && uv sync --locked
 	cd frontend && npm ci
+
+setup-demo: setup ## Install dependencies and provision the local demo sign-ins
+	cd backend && uv run flask --app studio.app:create_app seed-demo
 
 dev: ## Run the API on :8000 and Vite on :5173; Ctrl-C stops both
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \

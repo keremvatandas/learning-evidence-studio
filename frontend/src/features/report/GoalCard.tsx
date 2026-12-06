@@ -2,6 +2,7 @@ import { Fragment, useId } from 'react'
 import type { ReportGoal, ReportQuestion, SavedReview } from '../../api'
 import {
   FACTOR_LABELS,
+  DIFFICULTY_LABELS,
   formatLines,
   formatTime,
   goalLabel,
@@ -139,6 +140,7 @@ function Evidence({
     <li id={evidenceId(question.id)} tabIndex={-1} className="evidence">
       <p className="eyebrow">
         {questionLabel(question.position)} · {FACTOR_LABELS[question.factor]}
+        {question.difficulty && ` · ${DIFFICULTY_LABELS[question.difficulty]}`}
       </p>
       <p className="evidence__prompt">{question.prompt}</p>
       <p className="meta evidence__source">

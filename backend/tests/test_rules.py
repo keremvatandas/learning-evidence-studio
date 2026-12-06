@@ -81,8 +81,20 @@ def _question_set_error(drafts: list[Draft]) -> ApiError:
 
 def test_valid_question_set_passes() -> None:
     validate_question_set(
-        [_draft(), _draft(GOAL_B), _draft(line_start=5, line_end=5)], [GOAL_A, GOAL_B], 5
+        [
+            _draft(),
+            _draft(GOAL_B, factor="application"),
+            _draft(factor="self_evaluation", line_start=5, line_end=5),
+        ],
+        [GOAL_A, GOAL_B],
+        5,
     )
+
+
+def test_question_set_requires_all_three_base_factors() -> None:
+    error = _question_set_error([_draft(), _draft(GOAL_B), _draft()])
+    assert error.field == "questions"
+    assert "Application, Self-evaluation" in error.message
 
 
 @pytest.mark.parametrize("count", [2, 6])

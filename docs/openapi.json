@@ -12,6 +12,14 @@
   ],
   "tags": [
     {
+      "name": "Settings",
+      "description": "The signed-in teacher's AI provider preferences."
+    },
+    {
+      "name": "Student",
+      "description": "A student session scoped to one assessment."
+    },
+    {
       "name": "Session",
       "description": "The device session and its CSRF token; registering, signing in and out."
     },
@@ -129,6 +137,65 @@
         ]
       }
     },
+    "/auth/student": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "studentLogin",
+        "summary": "Consume a one-time code and sign in to a single assessment as a student.",
+        "description": "",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentLoginIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/InvalidStudentCode"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/auth/register": {
       "post": {
         "tags": [
@@ -136,7 +203,7 @@
         ],
         "operationId": "register",
         "summary": "Create a teacher account and sign in to it.",
-        "description": "The email is stored lower-cased without surrounding spaces; the password (8 to 128\ncharacters) only as a Werkzeug scrypt hash. Signing in replaces the session: the\nresponse sets a new `studio_session` cookie and carries the new `csrfToken`, and the\nold token stops working. An email that already has an account answers\n`409 email_taken`.",
+        "description": "Public registration must be explicitly enabled by the operator.\nThe email is stored lower-cased without surrounding spaces; the password (8 to 128\ncharacters) only as a Werkzeug scrypt hash. Signing in replaces the session: the\nresponse sets a new `studio_session` cookie and carries the new `csrfToken`, and the\nold token stops working. An email that already has an account answers\n`409 email_taken`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -162,7 +229,14 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "403": {
-            "$ref": "#/components/responses/CsrfFailed"
+            "description": "`csrf_failed`: A write without a live session or the matching `X-CSRF-Token`, or whose session was replaced or deleted while the request was in flight.\n\n`registration_closed`: Teacher registration is limited to administrators.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "409": {
             "$ref": "#/components/responses/EmailTaken"
@@ -270,6 +344,191 @@
           },
           "503": {
             "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/teacher/settings/ai": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "getAiSettings",
+        "summary": "Return the teacher's current provider and model without exposing credentials.",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "putAiSettings",
+        "summary": "Save the teacher's AI provider, model and encrypted API key.",
+        "description": "",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AISettingsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "description": "`validation_error`: A value breaks a schema or domain rule; `field` is the dotted path of the first invalid value (absent when the whole body has the wrong shape).\n\n`api_key_required`: A new provider configuration requires its API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "`ai_unavailable`: The configured provider could not produce valid questions, the generation limit was reached, or AI generation is disabled.\n\n`busy`: SQLite reported the database busy or locked; it waits up to its busy timeout (5 s by default) before it does. Only those two errors are mapped. Writes meet it while another write holds the lock; reads rarely, as WAL lets them run beside a writer. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "deleteAiSettings",
+        "summary": "Remove the teacher's credentials and return to the server's settings.",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/teacher/settings/ai/test": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "testAiConnection",
+        "summary": "Test saved settings by generating questions for a built-in synthetic example.",
+        "description": "",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "`ai_unavailable`: The configured provider could not produce valid questions, the generation limit was reached, or AI generation is disabled.\n\n`ai_auth_failed`: The provider refused the configured credentials.\n\n`ai_quota_exceeded`: The provider refused the request due to quota or billing.\n\n`ai_model_unavailable`: The provider rejected the model request.\n\n`busy`: SQLite reported the database busy or locked; it waits up to its busy timeout (5 s by default) before it does. Only those two errors are mapped. Writes meet it while another write holds the lock; reads rarely, as WAL lets them run beside a writer. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -615,7 +874,7 @@
         ],
         "operationId": "postDrafts",
         "summary": "Propose questions without storing them.",
-        "description": "The example's questions fit only its title, file name and source text (after CRLF\nand CR are turned into LF). Then the first goal with each of the example's goal texts\ngets that goal's questions, so a goal added or changed, or a later one repeating a\ntext, gets none; the mode is `offline` when at least one question fits. Otherwise\nthe mode is `manual` with no questions: there is no live question generation, so the\nclient writes them.\n\nAllowed in state `setup`.",
+        "description": "The example's questions fit only its title, file name and source text (after CRLF\nand CR are turned into LF). Then the first goal with each of the example's goal texts\ngets that goal's questions, so a goal added or changed, or a later one repeating a\ntext, gets none. A request for `offline` returns those questions in `offline` mode\nor an empty list in `manual` mode. It never contacts a model.\n\n`aiAvailable` is present when the server has a model configured. Request `ai` to\nsend the submission text and learning goals to that provider and return 3 to 5\nvalidated questions that span knowledge, application and self-evaluation.\nEach AI draft includes a suggested difficulty. Questions can also address\nsituated understanding and, where the submission documents it, process continuity.\nThe teacher can edit them before approval. A disabled or\nunavailable provider returns `503 ai_unavailable`, including an invalid model answer.\n\nAllowed in state `setup`.",
         "parameters": [
           {
             "name": "assessmentId",
@@ -681,7 +940,14 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Busy"
+            "description": "`ai_unavailable`: The configured provider could not produce valid questions, the generation limit was reached, or AI generation is disabled.\n\n`ai_auth_failed`: The provider refused the configured credentials.\n\n`ai_quota_exceeded`: The provider refused the request due to quota or billing.\n\n`ai_model_unavailable`: The provider rejected the model request.\n\n`busy`: SQLite reported the database busy or locked; it waits up to its busy timeout (5 s by default) before it does. Only those two errors are mapped. Writes meet it while another write holds the lock; reads rarely, as WAL lets them run beside a writer. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -699,7 +965,7 @@
         ],
         "operationId": "putInterview",
         "summary": "Approve the question set and start the interview.",
-        "description": "Stores the questions and moves to `interview` atomically; the response lists them\nwith new ids in request order. The revision is checked after the body's schema, the\nownership of the assessment and its state, and before the question-set rules, so\ndrafts whose goals a setup edit replaced answer `stale_revision`. Those rules then\nanswer `422` with `field`: each `goalId` is a goal of this assessment, `lineEnd` is\nneither before `lineStart` nor beyond the last source line, and every goal has at\nleast one question. Source lines are counted after turning CRLF and CR into LF; a\nfinal newline adds none.\n\nAllowed in state `setup`.",
+        "description": "Stores the questions and moves to `interview` atomically; the response lists them\nwith new ids in request order. The revision is checked after the body's schema, the\nownership of the assessment and its state, and before the question-set rules, so\ndrafts whose goals a setup edit replaced answer `stale_revision`. Those rules then\nanswer `422` with `field`: each `goalId` is a goal of this assessment, `lineEnd` is\nneither before `lineStart` nor beyond the last source line, and every goal has at\nleast one question. The set must include knowledge, application and self-evaluation.\nSource lines are counted after turning CRLF and CR into LF; a final newline adds none.\n\nAllowed in state `setup`.",
         "parameters": [
           {
             "name": "assessmentId",
@@ -747,6 +1013,308 @@
           },
           "409": {
             "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/student-code": {
+      "post": {
+        "tags": [
+          "Student"
+        ],
+        "operationId": "issueStudentCode",
+        "summary": "Issue a one-use student sign-in code for an approved assessment.",
+        "description": "The code expires after one hour. A code can only be issued or claimed before any\nanswer or skip is saved. Replacing it revokes any previous student session.\n\nAllowed in state `interview`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentCodeOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`student_answers_exist`: The interview contains saved student answers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/copy": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "copyForStudent",
+        "summary": "Copy the teacher's assignment and eligible questions into a new student interview.",
+        "description": "Allowed in any state.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/student/assessment": {
+      "get": {
+        "tags": [
+          "Student"
+        ],
+        "operationId": "getStudentAssessment",
+        "summary": "Load approved questions and saved answers for the signed-in student's assessment.",
+        "description": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/student/answers/{questionId}": {
+      "put": {
+        "tags": [
+          "Student"
+        ],
+        "operationId": "putStudentAnswer",
+        "summary": "Save an answer within the assessment bound to the student's session.",
+        "description": "Allowed in state `interview`.",
+        "parameters": [
+          {
+            "name": "questionId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/student/completion": {
+      "put": {
+        "tags": [
+          "Student"
+        ],
+        "operationId": "putStudentCompletion",
+        "summary": "Submit the interview bound to the student's session.",
+        "description": "Allowed in state `interview`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "409": {
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.\n\n`unanswered_questions`: `confirmSkipped` is false while questions have no answer; nothing changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1091,6 +1659,70 @@
   },
   "components": {
     "schemas": {
+      "AISettingsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "minimax"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/-]+$",
+            "type": "string",
+            "nullable": true,
+            "default": null
+          },
+          "apiKey": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "^[!-~]+$",
+            "type": "string",
+            "nullable": true,
+            "default": null,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "AISettingsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "minimax"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "teacher",
+              "server",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "source"
+        ],
+        "type": "object"
+      },
       "AnswerIn": {
         "additionalProperties": false,
         "properties": {
@@ -1378,6 +2010,15 @@
         ],
         "type": "string"
       },
+      "Difficulty": {
+        "description": "The thinking a question asks for relative to the learning goal.",
+        "enum": [
+          "basic",
+          "intermediate",
+          "advanced"
+        ],
+        "type": "string"
+      },
       "DraftQuestion": {
         "additionalProperties": false,
         "properties": {
@@ -1401,6 +2042,18 @@
           "lineEnd": {
             "minimum": 1,
             "type": "integer"
+          },
+          "difficulty": {
+            "description": "Suggested or teacher-assigned difficulty for this question.",
+            "enum": [
+              "basic",
+              "intermediate",
+              "advanced",
+              null
+            ],
+            "type": "string",
+            "nullable": true,
+            "default": null
           }
         },
         "required": [
@@ -1420,7 +2073,8 @@
           },
           "mode": {
             "enum": [
-              "offline"
+              "offline",
+              "ai"
             ],
             "type": "string"
           }
@@ -1437,7 +2091,8 @@
           "mode": {
             "enum": [
               "offline",
-              "manual"
+              "manual",
+              "ai"
             ],
             "type": "string"
           },
@@ -1446,6 +2101,11 @@
               "$ref": "#/components/schemas/DraftQuestion"
             },
             "type": "array"
+          },
+          "aiAvailable": {
+            "default": false,
+            "description": "True when a live question generator is configured for this server.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1486,7 +2146,9 @@
         "enum": [
           "knowledge",
           "application",
-          "self_evaluation"
+          "process_continuity",
+          "self_evaluation",
+          "situated_understanding"
         ],
         "type": "string"
       },
@@ -1610,6 +2272,18 @@
           },
           "lineEnd": {
             "type": "integer"
+          },
+          "difficulty": {
+            "description": "Suggested or teacher-assigned difficulty for this question.",
+            "enum": [
+              "basic",
+              "intermediate",
+              "advanced",
+              null
+            ],
+            "type": "string",
+            "nullable": true,
+            "default": null
           }
         },
         "required": [
@@ -1759,6 +2433,18 @@
           },
           "answer": {
             "$ref": "#/components/schemas/ReportAnswer"
+          },
+          "difficulty": {
+            "description": "Suggested or teacher-assigned difficulty for this question.",
+            "enum": [
+              "basic",
+              "intermediate",
+              "advanced",
+              null
+            ],
+            "type": "string",
+            "nullable": true,
+            "default": null
           }
         },
         "required": [
@@ -1889,6 +2575,25 @@
             ],
             "type": "object",
             "nullable": true
+          },
+          "student": {
+            "additionalProperties": false,
+            "properties": {
+              "assessmentId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "assessmentId"
+            ],
+            "type": "object",
+            "nullable": true,
+            "default": null
+          },
+          "registrationOpen": {
+            "default": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -1946,6 +2651,49 @@
           "review"
         ],
         "type": "string"
+      },
+      "StudentCodeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "StudentLoginIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9A-Za-z_-]{22}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "StudentOut": {
+        "additionalProperties": false,
+        "properties": {
+          "assessmentId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assessmentId"
+        ],
+        "type": "object"
       },
       "TeacherOut": {
         "additionalProperties": false,
@@ -2016,8 +2764,78 @@
           }
         }
       },
+      "InvalidStudentCode": {
+        "description": "`invalid_student_code`: The student sign-in code is invalid, expired or already used.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RegistrationClosed": {
+        "description": "`registration_closed`: Teacher registration is limited to administrators.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "StudentAnswersExist": {
+        "description": "`student_answers_exist`: The interview contains saved student answers.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AiAuthFailed": {
+        "description": "`ai_auth_failed`: The provider refused the configured credentials.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AiQuotaExceeded": {
+        "description": "`ai_quota_exceeded`: The provider refused the request due to quota or billing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AiModelUnavailable": {
+        "description": "`ai_model_unavailable`: The provider rejected the model request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ApiKeyRequired": {
+        "description": "`api_key_required`: A new provider configuration requires its API key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "NotSignedIn": {
-        "description": "`not_signed_in`: No teacher is signed in on this session, or there is no session.",
+        "description": "`not_signed_in`: The active session does not have the role required by this operation.",
         "content": {
           "application/json": {
             "schema": {
@@ -2108,6 +2926,16 @@
       },
       "InternalError": {
         "description": "`internal_error`: Unexpected; details are logged on the server only.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AiUnavailable": {
+        "description": "`ai_unavailable`: The configured provider could not produce valid questions, the generation limit was reached, or AI generation is disabled.",
         "content": {
           "application/json": {
             "schema": {

@@ -152,6 +152,8 @@ activemq-data/
 # Environments
 .env
 .envrc
+*.ai-key
+.studio-ai-key
 .venv
 env/
 venv/

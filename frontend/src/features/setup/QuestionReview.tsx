@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   approveQuestions,
+  draftQuestions,
   type Assessment,
   type DraftQuestion,
   type Drafts,
@@ -17,23 +18,46 @@ import {
   pluralize,
   questionLabel,
 } from '../../labels'
+import { Link } from '../../router'
 import { useAction } from '../../useAction'
 import { useFieldErrors } from '../../useFieldErrors'
+import { DraftProgress } from './DraftProgress'
 import { QuestionCard } from './QuestionCard'
 import './QuestionReview.css'
 
 /** The server approves 3 to 5 questions (`rules.validate_question_set`). */
 const MIN_QUESTIONS = 3
 const MAX_QUESTIONS = 5
+const REQUIRED_FACTORS = [
+  'knowledge',
+  'application',
+  'self_evaluation',
+] as const
 const QUESTION_FIELD =
-  /^questions\.(\d+)\.(goalId|factor|prompt|lineStart|lineEnd)$/
+  /^questions\.(\d+)\.(goalId|factor|difficulty|prompt|lineStart|lineEnd)$/
 const LIST = new Intl.ListFormat('en', { type: 'conjunction' })
+const DRAFT_COPY: Record<Drafts['mode'], { label: string; lead: string }> = {
+  offline: {
+    label: 'Offline question set',
+    lead: 'Edit, add or remove questions. A goal you added or changed has no ready-made question, so write one for it. Check each question’s learning goal and source lines before the student sees it.',
+  },
+  manual: {
+    label: 'Own questions needed',
+    lead: 'No ready-made question fits, so this assignment needs its own questions. Write three to five that cover every learning goal.',
+  },
+  ai: {
+    label: 'AI-generated question set',
+    lead: 'Check the learning goal, factor, source lines and suggested difficulty for each draft before approving.',
+  },
+}
 
 interface Props {
   assessment: Assessment
-  /** "manual" when no ready-made question fits this assignment. */
   mode: Drafts['mode']
+  aiAvailable?: boolean
+  edited?: boolean
   questions: DraftQuestion[]
+  onGenerated: (generated: Drafts) => void
   onChange: (questions: DraftQuestion[]) => void
   onApproved: (started: InterviewStarted) => void
   /** Return to the setup form; the questions are kept for this revision. */
@@ -43,13 +67,18 @@ interface Props {
 export function QuestionReview({
   assessment,
   mode,
+  aiAvailable,
+  edited,
   questions,
+  onGenerated,
   onChange,
   onApproved,
   onBack,
 }: Props) {
   const ids = useId()
-  const { run, pending: busy, error, clearError } = useAction()
+  const { run, pending: approving, error, clearError } = useAction()
+  const generation = useAction()
+  const busy = approving || generation.pending
   const fields = useFieldErrors(
     error,
     (field) =>
@@ -62,6 +91,7 @@ export function QuestionReview({
   const blockers = approvalBlockers(questions, assessment.goals, lastLine)
   const statusId = `${ids}-status`
   const nextId = `${ids}-next`
+  const aiNoteId = `${ids}-ai-note`
 
   function approve() {
     return run(async () =>
@@ -71,9 +101,31 @@ export function QuestionReview({
     )
   }
 
+  function generate() {
+    if (
+      edited &&
+      !window.confirm('Replace your question edits with new AI drafts?')
+    )
+      return
+    clearError()
+    return generation.run(
+      async () => {
+        const generated = await draftQuestions(
+          assessment.id,
+          assessment.revision,
+          'ai',
+        )
+        setFocused(null)
+        onGenerated(generated)
+      },
+      { changesState: false },
+    )
+  }
+
   /** Change the set, then focus the element with id `focusId`. */
   function changeSet(next: DraftQuestion[], focusId: string) {
     clearError() // a question error names a position that may have moved
+    generation.clearError()
     flushSync(() => onChange(next))
     document.getElementById(focusId)?.focus()
   }
@@ -114,18 +166,47 @@ export function QuestionReview({
   return (
     <>
       <ViewHeading>Review question drafts</ViewHeading>
-      <p className="view-lead">
-        {mode === 'offline'
-          ? 'Edit, add or remove questions. A goal you added or changed has no ready-made question, so write one for it. Check each question’s learning goal and source lines before the student sees it.'
-          : 'No ready-made question fits, so this assignment needs its own questions. Write three to five that cover every learning goal.'}
-      </p>
+      <p className="view-lead">{DRAFT_COPY[mode].lead}</p>
+      <div className="draft-controls">
+        <div className="actions">
+          <button
+            type="button"
+            className="button button--secondary"
+            aria-describedby={aiNoteId}
+            disabled={busy || !aiAvailable}
+            onClick={generate}
+          >
+            Generate with AI
+          </button>
+        </div>
+        <p id={aiNoteId} className="meta">
+          {aiAvailable ? (
+            'Sends the submission text and learning goals to the configured AI provider. Generated questions replace the current drafts.'
+          ) : (
+            <>
+              Connect a provider in{' '}
+              <Link to="/teacher/settings">AI settings</Link>.
+            </>
+          )}
+        </p>
+        <DraftProgress phase={generation.pending ? 'generating' : undefined}>
+          {mode === 'ai' && generation.error === null && (
+            <span className="visually-hidden">
+              AI drafts are ready to review.
+            </span>
+          )}
+        </DraftProgress>
+        {generation.error !== null && (
+          <ErrorAlert
+            error={generation.error}
+            onRetry={generate}
+            retryDisabled={busy}
+          />
+        )}
+      </div>
       <div className="two-column">
         <section className="card" aria-labelledby={`${ids}-title`}>
-          <p className="eyebrow">
-            {mode === 'offline'
-              ? 'Offline question set'
-              : 'Own questions needed'}
-          </p>
+          <p className="eyebrow">{DRAFT_COPY[mode].label}</p>
           <h2 id={`${ids}-title`} className="card-title">
             Questions for this interview
           </h2>
@@ -231,7 +312,7 @@ export function QuestionReview({
           Back to setup
         </button>
         <p role="status" className="live-status">
-          {busy ? 'Starting the interview…' : ''}
+          {approving ? 'Starting the interview…' : ''}
         </p>
       </div>
     </>
@@ -302,6 +383,13 @@ function approvalBlockers(
   if (outOfRange.length > 0) {
     blockers.push(
       `${questionsThat(outOfRange, 'needs', 'need')} source lines from 1 to ${lastLine}, with the first not after the last.`,
+    )
+  }
+  const factors = new Set(questions.map((question) => question.factor))
+  const missing = REQUIRED_FACTORS.filter((factor) => !factors.has(factor))
+  if (missing.length > 0 && blockers.length === 0) {
+    blockers.push(
+      `Add questions for: ${LIST.format(missing.map((factor) => FACTOR_LABELS[factor]))}.`,
     )
   }
   return blockers

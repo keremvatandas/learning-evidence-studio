@@ -25,7 +25,13 @@ import {
   Q3,
   questions,
 } from './test/fixtures'
-import { at, freshSession, SIGNED_IN, sessionIn } from './test/session'
+import {
+  at,
+  freshSession,
+  SIGNED_IN,
+  sessionIn,
+  supervisedSessionIn,
+} from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -166,17 +172,19 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Hand the device to the student',
+        name: 'Student sign-in',
       }),
     ).toHaveFocus()
     expect(currentStep()).toHaveTextContent('Student answers')
     // The teacher still holds the device.
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: 'Your assessments' }),
-    ).not.toBeInTheDocument()
+      screen.getByRole('link', { name: 'Your assessments' }),
+    ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Start interview' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Start interview on this device' }),
+    )
 
     expect(
       screen.getByRole('heading', { level: 1, name: 'Assessment interview' }),
@@ -211,7 +219,9 @@ describe('App', () => {
   })
 
   it('goes straight to the questions after a reload in the interview', async () => {
-    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    supervisedSessionIn(
+      makeAssessment({ state: 'interview', revision: 2, questions }),
+    )
 
     render(<App />)
 
@@ -232,7 +242,7 @@ describe('App', () => {
       text: 'Answer',
       answeredAt: '2026-12-04T09:10:00Z',
     })
-    sessionIn(
+    supervisedSessionIn(
       makeAssessment({
         state: 'interview',
         revision: 2,
@@ -319,7 +329,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Hand the device to the student',
+        name: 'Student sign-in',
       }),
     ).toBeInTheDocument()
     expect(screen.getByText('Teacher')).toBeInTheDocument()
@@ -330,7 +340,9 @@ describe('App', () => {
   })
 
   it('follows the server after a conflict on saving an answer', async () => {
-    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    supervisedSessionIn(
+      makeAssessment({ state: 'interview', revision: 2, questions }),
+    )
     vi.mocked(saveAnswer).mockRejectedValue(
       new ApiError(409, 'invalid_state', 'Cannot answer while in review.'),
     )

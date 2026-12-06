@@ -20,7 +20,7 @@ import {
   Q3,
   questions,
 } from './test/fixtures'
-import { sessionIn } from './test/session'
+import { sessionIn, supervisedSessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -64,7 +64,7 @@ afterEach(() => {
 
 describe('App when an in-place reload lands in the other role’s state', () => {
   it('asks the student to hand the device back before showing the report', async () => {
-    sessionIn(
+    supervisedSessionIn(
       makeAssessment({
         state: 'interview',
         revision: 2,
@@ -145,7 +145,7 @@ describe('App when an in-place reload lands in the other role’s state', () => 
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Hand the device to the student',
+        name: 'Student sign-in',
       }),
     ).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
@@ -154,7 +154,9 @@ describe('App when an in-place reload lands in the other role’s state', () => 
     ).not.toBeInTheDocument()
     expect(screen.queryByText(drafts[0].prompt)).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Start interview' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Start interview on this device' }),
+    )
     expect(
       await screen.findByRole('heading', {
         level: 1,
@@ -166,7 +168,7 @@ describe('App when an in-place reload lands in the other role’s state', () => 
 })
 
 describe('App when an in-place reload jumps over the interview', () => {
-  it('asks to hand the device back, with the teacher still holding it', async () => {
+  it('opens the report when the teacher was waiting for a separate interview', async () => {
     sessionIn(makeAssessment())
     vi.mocked(draftQuestions).mockRejectedValue(invalidState())
     vi.mocked(getReport).mockResolvedValue(makeReport())
@@ -186,18 +188,18 @@ describe('App when an in-place reload jumps over the interview', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Hand the device back to your teacher',
+        name: 'Evidence report',
       }),
     ).toBeInTheDocument()
     // Whoever entered the setup holds the device: the teacher.
     expect(screen.getByText('Teacher')).toBeInTheDocument()
-    expect(getReport).not.toHaveBeenCalled()
+    expect(getReport).toHaveBeenCalled()
   })
 })
 
 describe('App after a reload of the page', () => {
   it('keeps the hand-back screen until the teacher opens the review', async () => {
-    sessionIn(
+    supervisedSessionIn(
       makeAssessment({
         state: 'interview',
         revision: 2,
@@ -268,7 +270,7 @@ describe('App after a reload of the page', () => {
     )
     await screen.findByRole('heading', {
       level: 1,
-      name: 'Hand the device to the student',
+      name: 'Student sign-in',
     })
 
     sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
@@ -277,12 +279,14 @@ describe('App after a reload of the page', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Hand the device to the student',
+        name: 'Student sign-in',
       }),
     ).toBeInTheDocument()
     expect(screen.queryByText(drafts[0].prompt)).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Start interview' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Start interview on this device' }),
+    )
     await screen.findByRole('heading', {
       level: 1,
       name: 'Assessment interview',

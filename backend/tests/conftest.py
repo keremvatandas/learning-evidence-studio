@@ -15,6 +15,11 @@ TEACHER_PASSWORD = "correct horse battery"
 
 
 @pytest.fixture(autouse=True)
+def allow_test_registration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STUDIO_TEACHER_REGISTRATION_OPEN", "true")
+
+
+@pytest.fixture(autouse=True)
 def fast_password_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hash at a tiny scrypt cost: the default takes tens of milliseconds per teacher.
 
@@ -26,7 +31,9 @@ def fast_password_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def app(tmp_path: Path) -> Flask:
     """Return an application backed by a fresh SQLite file."""
-    return create_app({"TESTING": True, "DATABASE_URL": f"sqlite:///{tmp_path / 'studio.db'}"})
+    return create_app(
+        {"TESTING": True, "AI_API_KEY": None, "DATABASE_URL": f"sqlite:///{tmp_path / 'studio.db'}"}
+    )
 
 
 @pytest.fixture

@@ -8,7 +8,7 @@
 const SESSION_LOCK = 'learning-evidence-studio:session'
 const REQUEST_TIMEOUT_MS = 15_000
 
-const ACCOUNT_PATHS = new Set(['/api/auth/register', '/api/auth/login', '/api/auth/logout'])
+const ACCOUNT_PATHS = new Set(['/api/auth/register', '/api/auth/login', '/api/auth/student', '/api/auth/logout'])
 
 function changesSession(request) {
   const path = new URL(request.url, window.location.href).pathname

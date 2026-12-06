@@ -33,7 +33,10 @@ export default defineConfig({
         {
           command: 'uv run flask --app studio.app:create_app run --port 8000',
           cwd: '../backend',
-          env: { STUDIO_DATABASE_URL: `sqlite:///${DATABASE_PATH}` },
+          env: {
+            STUDIO_DATABASE_URL: `sqlite:///${DATABASE_PATH}`,
+            STUDIO_TEACHER_REGISTRATION_OPEN: 'true',
+          },
           url: 'http://127.0.0.1:8000/api/health',
           reuseExistingServer: false,
         },

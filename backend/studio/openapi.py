@@ -39,7 +39,14 @@ ERRORS: dict[str, tuple[int, str]] = {
         401,
         "The email has no account or the password is wrong; the answer does not say which.",
     ),
-    "not_signed_in": (401, "No teacher is signed in on this session, or there is no session."),
+    "invalid_student_code": (401, "The student sign-in code is invalid, expired or already used."),
+    "registration_closed": (403, "Teacher registration is limited to administrators."),
+    "student_answers_exist": (409, "The interview contains saved student answers."),
+    "ai_auth_failed": (503, "The provider refused the configured credentials."),
+    "ai_quota_exceeded": (503, "The provider refused the request due to quota or billing."),
+    "ai_model_unavailable": (503, "The provider rejected the model request."),
+    "api_key_required": (422, "A new provider configuration requires its API key."),
+    "not_signed_in": (401, "The active session does not have the role required by this operation."),
     "not_found": (
         404,
         "A path id is not a UUID, does not exist, or belongs to another teacher.",
@@ -63,6 +70,11 @@ ERRORS: dict[str, tuple[int, str]] = {
         "invalid value (absent when the whole body has the wrong shape).",
     ),
     "internal_error": (500, "Unexpected; details are logged on the server only."),
+    "ai_unavailable": (
+        503,
+        "The configured provider could not produce valid questions, "
+        "the generation limit was reached, or AI generation is disabled.",
+    ),
     "busy": (
         503,
         "SQLite reported the database busy or locked; it waits up to its busy timeout (5 s "
@@ -74,6 +86,8 @@ ERRORS: dict[str, tuple[int, str]] = {
 
 # Swagger UI groups operations by tag in this order, each in document (route) order.
 TAGS = {
+    "Settings": "The signed-in teacher's AI provider preferences.",
+    "Student": "A student session scoped to one assessment.",
     "Session": "The device session and its CSRF token; registering, signing in and out.",
     "Assessments": "The signed-in teacher's assessments: the list and deleting one.",
     "Setup": "Creating the assessment, editing it and approving its question set.",
@@ -98,7 +112,7 @@ _SECURITY_SCHEMES = {
     "csrfToken": {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
 }
 
-SessionUse = Literal["none", "optional", "required", "teacher"]
+SessionUse = Literal["none", "optional", "required", "teacher", "student"]
 # The `$ref` of each model in the mode it is used in: a model read and written can have a
 # schema each way (different aliases), and each use must point at its own.
 Refs = dict[tuple[type[BaseModel], JsonSchemaMode], str]
@@ -250,6 +264,8 @@ _SAME_IN_30 = frozenset(
         "required",
         "minLength",
         "maxLength",
+        "pattern",
+        "writeOnly",
         "minItems",
         "maxItems",
         "minimum",
@@ -375,7 +391,7 @@ def _responses(meta: Operation, write: bool, path_ids: bool, refs: Refs) -> dict
     # A path id can be unknown, foreign or not a UUID.
     if path_ids:
         codes.append("not_found")
-    if meta.session == "teacher":
+    if meta.session in ("teacher", "student"):
         codes.append("not_signed_in")
     if 0 < len(meta.states) < len(State):
         codes.append("invalid_state")

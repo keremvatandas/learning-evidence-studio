@@ -18,7 +18,7 @@ from pydantic_core import ErrorDetails
 
 from studio.errors import ApiError
 from studio.lifecycle import State
-from studio.rules import AnswerStatus, Decision, Factor
+from studio.rules import AnswerStatus, Decision, Difficulty, Factor
 
 MAX_SOURCE_BYTES = 32 * 1024
 
@@ -50,6 +50,13 @@ Prompt = Annotated[
     str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank), _NOT_BLANK
 ]
 LineNumber = Annotated[int, Field(ge=1)]
+QuestionDifficulty = Annotated[
+    Difficulty | None,
+    Field(
+        exclude_if=lambda value: value is None,
+        description="Suggested or teacher-assigned difficulty for this question.",
+    ),
+]
 SourceText = Annotated[
     str,
     Field(
@@ -124,6 +131,8 @@ def _plain_message(problem: ErrorDetails) -> str:
         return "Enter some text." if minimum == 1 else f"Use at least {minimum} characters."
     if kind == "string_too_long":
         return f"Use at most {context['max_length']} characters."
+    if kind == "string_pattern_mismatch" and name == "code":
+        return "Enter the 22-character sign-in code from your teacher."
     if kind == "too_short":
         return f"Add at least {_count(context['min_length'], name)}."
     if kind == "too_long":
@@ -186,6 +195,41 @@ class TeacherOut(ApiModel):
 class SessionOut(ApiModel):
     csrf_token: str
     teacher: TeacherOut | None
+    student: StudentOut | None = Field(default=None, exclude_if=lambda value: value is None)
+    registration_open: bool = Field(default=True, exclude_if=bool)
+
+
+class StudentOut(ApiModel):
+    assessment_id: UUID
+
+
+class StudentLoginIn(RequestModel):
+    code: Annotated[str, StringConstraints(pattern=r"^[0-9A-Za-z_-]{22}$")]
+
+
+class StudentCodeOut(ApiModel):
+    code: str
+    expires_at: datetime
+
+
+AIProvider = Literal["openai", "anthropic", "minimax"]
+AIModel = Annotated[
+    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:/-]+$")
+]
+
+
+class AISettingsIn(RequestModel):
+    provider: AIProvider
+    model: AIModel | None = None
+    api_key: (
+        Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^[!-~]+$")] | None
+    ) = Field(default=None, repr=False, json_schema_extra={"writeOnly": True})
+
+
+class AISettingsOut(ApiModel):
+    provider: AIProvider
+    model: str
+    source: Literal["teacher", "server", "disabled"]
 
 
 class GoalOut(ApiModel):
@@ -202,6 +246,7 @@ class QuestionOut(ApiModel):
     prompt: str
     line_start: int
     line_end: int
+    difficulty: QuestionDifficulty = None
 
 
 class AnswerOut(ApiModel):
@@ -245,16 +290,22 @@ class DraftQuestion(RequestModel):
     prompt: Prompt
     line_start: LineNumber
     line_end: LineNumber
+    difficulty: QuestionDifficulty = None
 
 
 class DraftsIn(RequestModel):
     revision: int
-    mode: Literal["offline"]
+    mode: Literal["offline", "ai"]
 
 
 class DraftsOut(ApiModel):
-    mode: Literal["offline", "manual"]
+    mode: Literal["offline", "manual", "ai"]
     questions: list[DraftQuestion]
+    ai_available: bool = Field(
+        default=False,
+        exclude_if=lambda available: not available,
+        description="True when a live question generator is configured for this server.",
+    )
 
 
 class InterviewIn(RequestModel):
@@ -331,6 +382,7 @@ class ReportQuestion(ApiModel):
     line_start: int
     line_end: int
     answer: ReportAnswer
+    difficulty: QuestionDifficulty = None
 
 
 class ReportGoal(ApiModel):

@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react'
-import type { DraftQuestion, Factor, Goal } from '../../api'
-import { FACTOR_LABELS, goalLabel, questionLabel } from '../../labels'
+import type { Difficulty, DraftQuestion, Factor, Goal } from '../../api'
+import {
+  DIFFICULTY_LABELS,
+  FACTOR_LABELS,
+  goalLabel,
+  questionLabel,
+} from '../../labels'
 import type { FieldErrors } from '../../useFieldErrors'
 
 interface Props {
@@ -105,6 +110,27 @@ export function QuestionCard({
           >
             {Object.entries(FACTOR_LABELS).map(([factor, text]) => (
               <option key={factor} value={factor}>
+                {text}
+              </option>
+            ))}
+          </select>,
+        )}
+        {field(
+          'difficulty',
+          'Difficulty',
+          <select
+            className="field-input"
+            disabled={locked}
+            value={question.difficulty ?? ''}
+            onChange={(event) => {
+              const difficulty = event.target.value as Difficulty | ''
+              set({ difficulty: difficulty || undefined })
+            }}
+            {...fields.control(key('difficulty'))}
+          >
+            <option value="">Unspecified</option>
+            {Object.entries(DIFFICULTY_LABELS).map(([difficulty, text]) => (
+              <option key={difficulty} value={difficulty}>
                 {text}
               </option>
             ))}

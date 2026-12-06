@@ -4,8 +4,10 @@ To try the API interactively instead, open Swagger UI at `/api/docs` (see
 [api.md](api.md#the-reference)).
 
 Follow one assessment from account creation to a saved decision using
-`curl`, `jq` and `uuidgen`. Start the app with `make dev` or Docker Compose.
-The commands create a fresh demo account on each run. Example response
+`curl`, `jq` and `uuidgen`. Start the app with
+`STUDIO_TEACHER_REGISTRATION_OPEN=true make dev` in a disposable local
+environment. For Docker Compose, set that variable in `.env` before starting
+the app. The commands create a fresh demo account on each run. Example response
 bodies abbreviate generated values and fields with `…`.
 
 ```bash
