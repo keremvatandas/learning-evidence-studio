@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, insert, select
 
 from studio.assessments import advance, check_revision, goal_ids, list_questions, load_assessment
-from studio.examples import example_drafts, matches_example
+from studio.examples import example_drafts
 from studio.lifecycle import TRANSITIONS, Action
 from studio.rules import Draft, line_count, validate_question_set
 from studio.schemas import DraftQuestion, DraftsIn, DraftsOut, InterviewIn, InterviewOut
@@ -16,7 +16,7 @@ from studio.tables import goal, question
 def draft_questions(
     conn: Connection, session_id: str, assessment_id: UUID, data: DraftsIn
 ) -> DraftsOut:
-    """Propose the example questions for the example package; otherwise ask for manual ones."""
+    """Propose the example questions that still fit; with none, ask for manual ones."""
     row = load_assessment(conn, session_id, assessment_id, Action.DRAFT)
     check_revision(row, data.revision)
     goals = conn.execute(
@@ -24,10 +24,11 @@ def draft_questions(
         .where(goal.c.assessment_id == assessment_id)
         .order_by(goal.c.position)
     ).all()
-    texts = [g.text for g in goals]
-    if not matches_example(row.title, row.source_filename, row.source_text, texts):
+    drafts = example_drafts(
+        row.title, row.source_filename, row.source_text, [(g.id, g.text) for g in goals]
+    )
+    if not drafts:
         return DraftsOut(mode="manual", questions=[])
-    drafts = example_drafts([g.id for g in goals])
     return DraftsOut(
         mode="offline",
         questions=[DraftQuestion.model_validate(d, from_attributes=True) for d in drafts],

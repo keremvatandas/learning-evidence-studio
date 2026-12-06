@@ -31,7 +31,7 @@ const LIST = new Intl.ListFormat('en', { type: 'conjunction' })
 
 interface Props {
   assessment: Assessment
-  /** "manual" when no ready-made questions fit this assignment. */
+  /** "manual" when no ready-made question fits this assignment. */
   mode: Drafts['mode']
   questions: DraftQuestion[]
   onChange: (questions: DraftQuestion[]) => void
@@ -115,8 +115,8 @@ export function QuestionReview({
       <ViewHeading>Review question drafts</ViewHeading>
       <p className="view-lead">
         {mode === 'offline'
-          ? 'Edit, add or remove questions. Check each question’s learning goal and source lines before the student sees it.'
-          : 'The ready-made questions fit only the unedited example, so this assignment needs its own questions. Write three to five that cover every learning goal.'}
+          ? 'Edit, add or remove questions. A goal you added or changed has no ready-made question, so write one for it. Check each question’s learning goal and source lines before the student sees it.'
+          : 'No ready-made question fits, so this assignment needs its own questions. Write three to five that cover every learning goal.'}
       </p>
       <div className="two-column">
         <section className="card" aria-labelledby={`${ids}-title`}>

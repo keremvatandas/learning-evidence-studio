@@ -65,8 +65,9 @@ five-line Flask-style function with two learning goals) is loaded.
 **Start over** in the header deletes the assessment with its answers and
 decisions and brings back the example.
 
-If you change the example before the first step, the ready-made questions no
-longer apply and you write your own.
+The ready-made questions belong to the example. If you add or change a goal,
+the goals you left alone keep theirs and you write one for each new goal; if
+you change the title, file name or source, you write them all.
 
 ## Develop
 

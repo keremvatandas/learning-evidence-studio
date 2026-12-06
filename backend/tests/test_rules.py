@@ -53,38 +53,9 @@ def test_require_allows_exactly_the_listed_actions(state: State, action: Action)
     assert (caught.value.status, caught.value.code) == (409, "invalid_state")
 
 
-def _matches(**overrides: Any) -> bool:
-    args: dict[str, Any] = {
-        "title": examples.TITLE,
-        "source_filename": examples.SOURCE_FILENAME,
-        "source_text": examples.SOURCE_TEXT,
-        "goal_texts": list(examples.GOAL_TEXTS),
-    }
-    return examples.matches_example(**(args | overrides))
-
-
 def test_example_source_has_five_lines() -> None:
     assert len(examples.SOURCE_TEXT.splitlines()) == 5
     assert examples.SOURCE_TEXT.splitlines()[1] == "    row = store.get(key)"
-
-
-def test_example_matches_itself_and_its_crlf_variant() -> None:
-    assert _matches()
-    assert _matches(source_text=examples.SOURCE_TEXT.replace("\n", "\r\n"))
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"title": "Other"},
-        {"source_filename": "other.py"},
-        {"source_text": examples.SOURCE_TEXT.replace("404", "410")},
-        {"goal_texts": [examples.GOAL_TEXTS[0]]},
-        {"goal_texts": [examples.GOAL_TEXTS[1], examples.GOAL_TEXTS[0]]},
-    ],
-)
-def test_example_does_not_match_a_changed_package(change: dict[str, Any]) -> None:
-    assert not _matches(**change)
 
 
 GOAL_A, GOAL_B, FOREIGN = uuid4(), uuid4(), uuid4()
@@ -154,8 +125,25 @@ def test_answer_text_must_fit_its_status(status: AnswerStatus, text: str) -> Non
     assert (caught.value.status, caught.value.field) == (422, "text")
 
 
-def test_example_drafts_map_to_goals_by_position() -> None:
-    drafts = examples.example_drafts([GOAL_A, GOAL_B])
+EXAMPLE_GOALS = [(GOAL_A, examples.GOAL_TEXTS[0]), (GOAL_B, examples.GOAL_TEXTS[1])]
+
+
+def _example_drafts(**overrides: Any) -> list[Draft]:
+    args: dict[str, Any] = {
+        "title": examples.TITLE,
+        "source_filename": examples.SOURCE_FILENAME,
+        "source_text": examples.SOURCE_TEXT,
+        "goals": EXAMPLE_GOALS,
+    }
+    return examples.example_drafts(**(args | overrides))
+
+
+def _placed(drafts: list[Draft]) -> list[tuple[UUID, str]]:
+    return [(d.goal_id, d.factor) for d in drafts]
+
+
+def test_example_drafts_fit_the_example_and_its_crlf_variant() -> None:
+    drafts = _example_drafts()
 
     assert [(d.goal_id, d.factor, d.line_start, d.line_end) for d in drafts] == [
         (GOAL_A, Factor.KNOWLEDGE, 3, 4),
@@ -164,6 +152,39 @@ def test_example_drafts_map_to_goals_by_position() -> None:
     ]
     assert drafts[0].prompt == "Why does a missing reservation return 404?"
     validate_question_set(drafts, [GOAL_A, GOAL_B], line_count(examples.SOURCE_TEXT))
+    crlf = _example_drafts(source_text=examples.SOURCE_TEXT.replace("\n", "\r\n"))
+    assert crlf == drafts
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "Other"},
+        {"source_filename": "other.py"},
+        {"source_text": examples.SOURCE_TEXT.replace("404", "410")},
+    ],
+)
+def test_no_example_draft_fits_another_package(change: dict[str, Any]) -> None:
+    assert _example_drafts(**change) == []
+
+
+def test_example_drafts_keep_the_questions_of_unchanged_goals() -> None:
+    added = [*EXAMPLE_GOALS, (FOREIGN, "Explain the status codes.")]
+    edited = [EXAMPLE_GOALS[0], (GOAL_B, "Handle a store timeout.")]
+
+    # The question set is checked at approval: a new goal still needs one of its own.
+    assert _placed(_example_drafts(goals=added)) == _placed(_example_drafts())
+    assert _placed(_example_drafts(goals=edited)) == [(GOAL_A, Factor.KNOWLEDGE)]
+    assert _example_drafts(goals=[(GOAL_A, "Something else.")]) == []
+
+
+def test_example_drafts_follow_the_goal_text_not_its_position() -> None:
+    swapped = [(GOAL_B, examples.GOAL_TEXTS[1]), (GOAL_A, examples.GOAL_TEXTS[0])]
+    twice = [*EXAMPLE_GOALS, (FOREIGN, examples.GOAL_TEXTS[0])]
+
+    assert _placed(_example_drafts(goals=swapped)) == _placed(_example_drafts())
+    # A repeated goal text does not repeat its questions: the first goal takes them.
+    assert _placed(_example_drafts(goals=twice)) == _placed(_example_drafts())
 
 
 ANSWERED_Q, SKIPPED_Q, OTHER_GOAL_Q = uuid4(), uuid4(), uuid4()
