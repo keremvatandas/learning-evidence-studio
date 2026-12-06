@@ -78,6 +78,7 @@ repository root.
 make setup   # install backend and frontend dependencies from the lock files
 make check   # lint, type checks, both test suites and the production build
 make dev     # API on :8000 and Vite on :5173, both reloading; Ctrl-C stops both
+make openapi # rewrite docs/openapi.json after changing a handler or model
 ```
 
 `make dev` stays in the foreground; open <http://127.0.0.1:5173>. It needs
@@ -122,7 +123,11 @@ the state carry a revision, and a stale one answers `409` and changes nothing.
 
 - [docs/architecture.md](docs/architecture.md): how the system is built and
   why, from one request end to end to the trade-offs.
-- [docs/api.md](docs/api.md): the HTTP API reference.
+- [docs/api.md](docs/api.md): the HTTP API's conventions (session, CSRF,
+  revisions, order of checks, errors) and how to try it in Swagger UI.
+- The endpoint reference, generated from the code: Swagger UI at
+  <http://127.0.0.1:8000/api/docs> while the app runs, or
+  [docs/openapi.json](docs/openapi.json) (OpenAPI 3.0.3).
 - [docs/api-example.md](docs/api-example.md): one assessment through the API
   with `curl`, with recorded responses.
 

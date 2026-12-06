@@ -126,7 +126,7 @@ export interface SavedReview extends Review {
 export interface Coverage {
   questionId: string
   factor: Factor
-  status: AnswerStatus | null
+  status: AnswerStatus
 }
 
 export interface ReportAnswer {
@@ -142,7 +142,7 @@ export interface ReportQuestion {
   prompt: string
   lineStart: number
   lineEnd: number
-  answer: ReportAnswer | null
+  answer: ReportAnswer
 }
 
 export interface ReportGoal {

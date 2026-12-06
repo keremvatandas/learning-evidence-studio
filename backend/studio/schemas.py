@@ -34,17 +34,29 @@ def _fits_source_limit(value: str) -> str:
     return value
 
 
-Title = Annotated[str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)]
+# The descriptions state for the OpenAPI document what JSON Schema cannot express.
+_NOT_BLANK = Field(description="Not only whitespace.")
+Title = Annotated[
+    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank), _NOT_BLANK
+]
 Filename = Annotated[
-    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank)
+    str, StringConstraints(min_length=1, max_length=120), AfterValidator(_not_blank), _NOT_BLANK
 ]
 GoalText = Annotated[
-    str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank)
+    str, StringConstraints(min_length=1, max_length=250), AfterValidator(_not_blank), _NOT_BLANK
 ]
-Prompt = Annotated[str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank)]
+Prompt = Annotated[
+    str, StringConstraints(min_length=1, max_length=500), AfterValidator(_not_blank), _NOT_BLANK
+]
 LineNumber = Annotated[int, Field(ge=1)]
 SourceText = Annotated[
-    str, Field(min_length=1), AfterValidator(_fits_source_limit), AfterValidator(_not_blank)
+    str,
+    Field(
+        min_length=1,
+        description="Not only whitespace; at most 32 KiB (32,768 bytes) encoded as UTF-8.",
+    ),
+    AfterValidator(_fits_source_limit),
+    AfterValidator(_not_blank),
 ]
 
 
@@ -123,6 +135,10 @@ class AssessmentIn(RequestModel):
 
 class SetupIn(AssessmentIn):
     revision: int
+
+
+class HealthOut(ApiModel):
+    status: Literal["ok"]
 
 
 class ExampleOut(ApiModel):
@@ -224,7 +240,8 @@ class CompletionOut(ApiModel):
 
 
 class ReviewIn(RequestModel):
-    decision: Decision
+    # `pending` is only ever reported, never recorded, so a request cannot name it.
+    decision: Literal[Decision.SUFFICIENT, Decision.FOLLOW_UP]
     note: Annotated[str, Field(max_length=1000)] = ""
     cited_question_ids: list[UUID]
 
@@ -249,10 +266,11 @@ class ReportAssessment(ApiModel):
     revision: int
 
 
+# A report exists only after completion, which records a skip for every unanswered question.
 class CoverageOut(ApiModel):
     question_id: UUID
     factor: Factor
-    status: AnswerStatus | None
+    status: AnswerStatus
 
 
 class ReportAnswer(ApiModel):
@@ -268,7 +286,7 @@ class ReportQuestion(ApiModel):
     prompt: str
     line_start: int
     line_end: int
-    answer: ReportAnswer | None
+    answer: ReportAnswer
 
 
 class ReportGoal(ApiModel):

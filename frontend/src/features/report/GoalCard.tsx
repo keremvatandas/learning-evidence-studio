@@ -97,7 +97,7 @@ export function GoalCard({
       <ul className="coverage-chips" aria-labelledby={`${ids}-coverage`}>
         {goal.coverage.map((item) => (
           <li key={item.questionId}>
-            {FACTOR_LABELS[item.factor]} · {item.status ?? 'no answer'}
+            {FACTOR_LABELS[item.factor]} · {item.status}
           </li>
         ))}
       </ul>
@@ -151,7 +151,7 @@ function Evidence({
           {lines}
         </a>
       </p>
-      {answer?.status === 'answered' && (
+      {answer.status === 'answered' && (
         <>
           <p className="evidence__label">
             {question.factor === 'application'
@@ -161,19 +161,15 @@ function Evidence({
           <blockquote className="evidence__answer">{answer.text}</blockquote>
         </>
       )}
-      {answer?.status === 'skipped' && (
+      {answer.status === 'skipped' && (
         <p className="evidence__skipped">Skipped by student</p>
       )}
-      {answer ? (
-        <p className="meta evidence__time">
-          Recorded{' '}
-          <time dateTime={answer.answeredAt}>
-            {formatTime(answer.answeredAt)}
-          </time>
-        </p>
-      ) : (
-        <p className="evidence__skipped">No answer recorded</p>
-      )}
+      <p className="meta evidence__time">
+        Recorded{' '}
+        <time dateTime={answer.answeredAt}>
+          {formatTime(answer.answeredAt)}
+        </time>
+      </p>
     </li>
   )
 }

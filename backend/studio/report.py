@@ -73,7 +73,8 @@ def get_report(conn: Connection, session_id: str, assessment_id: UUID) -> Report
         .where(question.c.assessment_id == assessment_id)
         .order_by(question.c.position)
     ):
-        status = None if q.status is None else AnswerStatus(q.status)
+        # Completion recorded a skip for every unanswered question, so a missing one fails loudly.
+        status = AnswerStatus(q.status)
         questions[q.goal_id].append(
             ReportQuestion(
                 id=q.id,
@@ -82,9 +83,7 @@ def get_report(conn: Connection, session_id: str, assessment_id: UUID) -> Report
                 prompt=q.prompt,
                 line_start=q.line_start,
                 line_end=q.line_end,
-                answer=None
-                if status is None
-                else ReportAnswer(status=status, text=q.text, answered_at=q.answered_at),
+                answer=ReportAnswer(status=status, text=q.text, answered_at=q.answered_at),
             )
         )
         coverage[q.goal_id].append(Coverage(q.id, q.factor, status))

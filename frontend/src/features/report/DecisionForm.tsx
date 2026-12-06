@@ -151,8 +151,7 @@ export function DecisionForm({ assessmentId, goal, onSaved }: Props) {
               onChange={() => toggle(question.id)}
             />
             {questionLabel(question.position)} ·{' '}
-            {FACTOR_LABELS[question.factor]} ·{' '}
-            {question.answer?.status ?? 'no answer'}
+            {FACTOR_LABELS[question.factor]} · {question.answer.status}
           </label>
         ))}
         <FieldError
