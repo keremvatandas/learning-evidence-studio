@@ -14,10 +14,10 @@ from studio.tables import answer, question
 
 
 def save_answer(
-    conn: Connection, session_id: str, assessment_id: UUID, question_id: UUID, data: AnswerIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, question_id: UUID, data: AnswerIn
 ) -> AnswerOut:
     """Store or replace the answer to one of the assessment's questions."""
-    load_assessment(conn, session_id, assessment_id, Action.ANSWER, lock=True)
+    load_assessment(conn, teacher_id, assessment_id, Action.ANSWER, lock=True)
     owned = conn.execute(
         select(question.c.id).where(
             question.c.id == question_id, question.c.assessment_id == assessment_id
@@ -38,10 +38,10 @@ def save_answer(
 
 
 def complete_interview(
-    conn: Connection, session_id: str, assessment_id: UUID, data: CompletionIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, data: CompletionIn
 ) -> CompletionOut:
     """End the interview; unanswered questions become skips only when confirmed."""
-    row = load_assessment(conn, session_id, assessment_id, Action.COMPLETE, lock=True)
+    row = load_assessment(conn, teacher_id, assessment_id, Action.COMPLETE, lock=True)
     # Compared in Python first: a revision too large for SQLite cannot be bound.
     check_revision(row, data.revision)
     revision = advance(conn, assessment_id, data.revision, Action.COMPLETE)

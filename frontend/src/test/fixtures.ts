@@ -4,6 +4,7 @@ import type {
   Example,
   Question,
   Report,
+  Teacher,
 } from '../api'
 
 export const ASSESSMENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -12,6 +13,11 @@ export const G2 = 'b2222222-2222-4222-8222-222222222222'
 export const Q1 = 'c1111111-1111-4111-8111-111111111111'
 export const Q2 = 'c2222222-2222-4222-8222-222222222222'
 export const Q3 = 'c3333333-3333-4333-8333-333333333333'
+
+export const TEACHER: Teacher = {
+  id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  email: 'ada@example.com',
+}
 
 export const example: Example = {
   title: 'Reservation lookup',

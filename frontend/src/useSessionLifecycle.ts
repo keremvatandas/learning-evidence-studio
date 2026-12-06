@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ApiError,
-  endSession,
   getAssessment,
   getExample,
   getSession,
@@ -10,42 +9,53 @@ import {
   type Example,
 } from './api'
 import { readEntered, rememberEntered } from './enteredStorage'
+import { navigate } from './router'
 
 /** 409s that mean the client's picture of the assessment is out of date. */
-const CONFLICT_CODES = new Set([
-  'stale_revision',
-  'invalid_state',
-  'assessment_exists',
-])
+const CONFLICT_CODES = new Set(['stale_revision', 'invalid_state'])
 const CONFLICT_NOTICE =
   'The assessment changed elsewhere, so this page now shows its current state.'
-const SESSION_RESET_NOTICE =
-  'This session was reset elsewhere, so this page now shows the current one.'
+const SESSION_CHANGED_NOTICE =
+  'You signed in or out in another tab, so this page now shows the current session.'
+const NOT_FOUND_MESSAGE =
+  'This assessment does not exist, or it belongs to another account.'
 
 interface Start {
   assessment: Assessment | null
   example: Example | null
 }
 
-async function loadStart(): Promise<Start> {
+/**
+ * What the server holds for assessment `id`, or the example for a new one
+ * (`id` null). Null when no teacher is signed in.
+ */
+async function loadStart(id: string | null): Promise<Start | null> {
   const session = await getSession()
-  if (session.assessment) {
-    return {
-      assessment: await getAssessment(session.assessment.id),
-      example: null,
+  if (!session.teacher) return null
+  if (id === null) return { assessment: null, example: await getExample() }
+  try {
+    return { assessment: await getAssessment(id), example: null }
+  } catch (caught) {
+    // Deleted, or another teacher's: the server does not say which.
+    if (caught instanceof ApiError && caught.status === 404) {
+      throw new ApiError(404, 'not_found', NOT_FOUND_MESSAGE)
     }
+    throw caught
   }
-  return { assessment: null, example: await getExample() }
 }
 
 /**
- * The session lifecycle behind the views: loading what the server holds,
- * reloading it (in place or from scratch), taking over conflicts, counting
- * writes in flight and Start over. It owns the assessment, the example and
- * the state the person at the device has entered; the views own the rest.
- * `onReload` resets the views' own state when everything is loaded again.
+ * The lifecycle behind one assessment's views: loading what the server holds,
+ * reloading it (in place or from scratch), taking over conflicts and counting
+ * writes in flight. It owns the assessment, the example and the state the
+ * person at the device has entered; the views own the rest. `assessmentId` is
+ * the assessment in the address (null for a new one); `onReload` resets the
+ * views' own state when everything is loaded again.
  */
-export function useSessionLifecycle(onReload: () => void) {
+export function useSessionLifecycle(
+  assessmentId: string | null,
+  onReload: () => void,
+) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [attempt, setAttempt] = useState(0)
   // The last attempt whose load settled; until `attempt` has, a load is running.
@@ -60,15 +70,20 @@ export function useSessionLifecycle(onReload: () => void) {
   const [entered, setEntered] = useState<AssessmentState | null>(null)
   // Announced after a conflict made the app reload what the server holds.
   const [notice, setNotice] = useState('')
-  // State-changing actions in flight; Start over waits for them.
+  // State-changing actions in flight; the page is busy while any runs.
   const [writes, setWrites] = useState(0)
-  const [resetting, setResetting] = useState(false)
-  const resettingRef = useRef(false)
   // Bumped whenever the app reloads; responses from before are ignored.
   const [generation, setGeneration] = useState(0)
   const generationRef = useRef(0)
   // Counts view transitions (see transition()).
   const transitionsRef = useRef(0)
+
+  // What to load: the address's assessment, or the one this page created since.
+  const loadIdRef = useRef(assessmentId)
+  const loadedId = assessment?.id
+  useEffect(() => {
+    loadIdRef.current = loadedId ?? assessmentId
+  }, [loadedId, assessmentId])
 
   useEffect(() => {
     let active = true
@@ -81,9 +96,14 @@ export function useSessionLifecycle(onReload: () => void) {
       setSettledAttempt(attempt)
       return transitions === transitionsRef.current
     }
-    loadStart().then(
+    loadStart(loadIdRef.current).then(
       (start) => {
         if (!applies()) return
+        if (start === null) {
+          // Signed out, here or in another tab: nothing here can be saved now.
+          navigate('/login', { replace: true, force: true })
+          return
+        }
         setAssessment(start.assessment)
         setExample(start.example)
         // Only a load with nothing entered yet; refresh() keeps what was. It
@@ -109,12 +129,11 @@ export function useSessionLifecycle(onReload: () => void) {
     }
   }, [attempt])
 
-  const assessmentId = assessment?.id
   useEffect(() => {
-    if (assessmentId && entered) {
-      rememberEntered({ id: assessmentId, state: entered })
+    if (loadedId && entered) {
+      rememberEntered({ id: loadedId, state: entered })
     }
-  }, [assessmentId, entered])
+  }, [loadedId, entered])
 
   function newGeneration() {
     generationRef.current += 1
@@ -170,10 +189,10 @@ export function useSessionLifecycle(onReload: () => void) {
     if (!sessionReset && !conflict) return false
     if (generation !== generationRef.current) return true
     if (sessionReset) {
-      // Another tab reset the session: nothing of the old one may survive, so
-      // reload everything (which also fetches the new token).
+      // Signed in or out in another tab: nothing of the old session may survive,
+      // so reload everything (which also fetches the new token).
       reload()
-      setNotice(SESSION_RESET_NOTICE) // after reload(), which clears it
+      setNotice(SESSION_CHANGED_NOTICE) // after reload(), which clears it
     } else {
       refresh()
       setNotice(CONFLICT_NOTICE)
@@ -187,39 +206,8 @@ export function useSessionLifecycle(onReload: () => void) {
     setAttempt((count) => count + 1)
   }
 
-  async function runStartOver(onFailure: (error: unknown) => void) {
-    resettingRef.current = true
-    setResetting(true)
-    try {
-      await endSession()
-      rememberEntered(null)
-      reload() // even late: the data is gone
-    } catch (caught) {
-      if (!handleConflict(caught)) onFailure(caught)
-    } finally {
-      resettingRef.current = false
-      setResetting(false)
-    }
-  }
-
-  // While a load runs, the client may already hold the token of a session the
-  // page does not show yet: a DELETE then would delete that session. The same
-  // holds after an in-place load failed (`error` set while a screen shows)
-  // until a load succeeds again.
+  // A load is running until its attempt has settled.
   const loadPending = settledAttempt !== attempt
-  const resetDisabled = resetting || writes > 0 || loadPending || error !== null
-
-  /** Asks first, then deletes the session; a failure not taken over goes to `onFailure`. */
-  function startOver(onFailure: (error: unknown) => void) {
-    if (resettingRef.current || resetDisabled) return
-    if (
-      window.confirm(
-        'Start over? This deletes the assessment, its answers and decisions from this device.',
-      )
-    ) {
-      void runStartOver(onFailure)
-    }
-  }
 
   return {
     status,
@@ -230,7 +218,6 @@ export function useSessionLifecycle(onReload: () => void) {
     entered,
     enter: setEntered,
     notice,
-    generation,
     loadPending,
     writing: writes > 0,
     beginWrite,
@@ -238,7 +225,5 @@ export function useSessionLifecycle(onReload: () => void) {
     transition,
     refresh,
     reload,
-    resetDisabled,
-    startOver,
   }
 }

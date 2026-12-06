@@ -8,7 +8,19 @@ import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
+from studio import accounts
 from studio.app import create_app
+
+TEACHER_PASSWORD = "correct horse battery"
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hash at a tiny scrypt cost: the default takes tens of milliseconds per teacher.
+
+    128 is the smallest power of two OpenSSL accepts within Werkzeug's memory limit.
+    """
+    monkeypatch.setattr(accounts, "HASH_METHOD", "scrypt:128:8:1")
 
 
 @pytest.fixture
@@ -23,9 +35,25 @@ def client(app: Flask) -> FlaskClient:
     return app.test_client()
 
 
-def start_session(client: FlaskClient) -> dict[str, str]:
-    """Open a session for `client` and return the CSRF header for its writes."""
+def anonymous_csrf(client: FlaskClient) -> dict[str, str]:
+    """Open (or reuse) `client`'s session and return the CSRF header for its writes."""
     return {"X-CSRF-Token": client.get("/api/session").get_json()["csrfToken"]}
+
+
+def register(client: FlaskClient, email: str) -> dict[str, str]:
+    """Create a teacher with TEACHER_PASSWORD, signed in on `client`; return its CSRF header."""
+    response = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": TEACHER_PASSWORD},
+        headers=anonymous_csrf(client),
+    )
+    assert response.status_code == 201, response.get_json()
+    return {"X-CSRF-Token": response.get_json()["csrfToken"]}
+
+
+def start_session(client: FlaskClient) -> dict[str, str]:
+    """Sign a new teacher in on `client` and return the CSRF header for its writes."""
+    return register(client, f"{uuid4().hex}@example.com")
 
 
 @pytest.fixture

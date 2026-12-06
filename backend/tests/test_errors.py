@@ -71,11 +71,11 @@ def test_database_error_log_leaves_out_statement_parameters(
 
     @app.get("/api/test-db-error")
     def insert_orphan() -> NoReturn:
-        with write_transaction() as conn:  # no session row: the foreign key fails
+        with write_transaction() as conn:  # no teacher row: the foreign key fails
             conn.execute(
                 insert(assessment).values(
                     id=uuid4(),
-                    session_id="missing",
+                    teacher_id=uuid4(),
                     title="Title",
                     source_filename="notes.txt",
                     source_text=marker,

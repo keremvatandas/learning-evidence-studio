@@ -5,22 +5,26 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
 import sqlalchemy
-from flask import Flask, g
+from flask import Flask
 from flask.testing import FlaskClient
-from pydantic import BaseModel
-from sqlalchemy import event, func, select
+from sqlalchemy import event
 from werkzeug.test import TestResponse
 
 from studio import assessments, routes, rules
 from studio.app import create_app
-from studio.db import read_transaction, write_transaction
+from studio.db import write_transaction
 from studio.session import delete_session
-from studio.tables import assessment
-from tests.conftest import approve_example, create_example, review_example, start_session
+from tests.conftest import (
+    TEACHER_PASSWORD,
+    anonymous_csrf,
+    approve_example,
+    create_example,
+    review_example,
+    start_session,
+)
 
 FIRST = "first-request"
 
@@ -246,35 +250,10 @@ def test_concurrent_identical_creates_both_get_the_record(
     assert first.get_json() == second.get_json()
 
 
-def test_create_after_its_session_is_reset_is_a_csrf_failure(
-    app: Flask, client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Start over in another tab deletes the session after this request has loaded it."""
-    example = client.get("/api/example").get_json()
-    real_parse = routes._parse
-
-    def reset_then_parse[M: BaseModel](model: type[M]) -> M:
-        with write_transaction() as conn:
-            delete_session(conn, g.studio_session.id)
-        return real_parse(model)
-
-    monkeypatch.setattr(routes, "_parse", reset_then_parse)
-
-    response = client.put(f"/api/assessments/{uuid4()}", json=example, headers=csrf)
-
-    assert response.status_code == 403
-    assert response.get_json() == {
-        "code": "csrf_failed",
-        "message": "Missing or invalid CSRF token.",
-    }
-    with app.app_context(), read_transaction() as conn:
-        assert conn.execute(select(func.count()).select_from(assessment)).scalar_one() == 0
-
-
-def test_second_start_over_does_not_expire_the_next_session_cookie(
+def test_second_logout_does_not_expire_the_next_session_cookie(
     client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two tabs start over together; the first has already deleted the session."""
+    """Two tabs sign out together; the first has already deleted the session."""
     real_session_id = routes._session_id
 
     def first_tab_wins() -> str:
@@ -285,23 +264,47 @@ def test_second_start_over_does_not_expire_the_next_session_cookie(
 
     monkeypatch.setattr(routes, "_session_id", first_tab_wins)
 
-    response = client.delete("/api/session", headers=csrf)
+    response = client.post("/api/auth/logout", headers=csrf)
 
     assert response.status_code == 403
     assert response.get_json()["code"] == "csrf_failed"
     assert "Set-Cookie" not in response.headers
 
 
-@pytest.mark.parametrize(
-    ("same_id", "status", "code"), [(True, 200, None), (False, 409, "assessment_exists")]
-)
+def test_assessment_edit_cannot_commit_after_logout(
+    app: Flask, client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = create_example(client, csrf)
+    url = f"/api/assessments/{created['id']}"
+    example = client.get("/api/example").get_json()
+    email = client.get("/api/session").get_json()["teacher"]["email"]
+    observer = same_device(app, client)
+    pause = Pause()
+    monkeypatch.setattr(routes, "_parse", pause.before(routes._parse))
+
+    edit, logout = race(
+        pause,
+        lambda: client.put(
+            f"{url}/setup", json={**example, "title": "Late edit", "revision": 1}, headers=csrf
+        ),
+        lambda: observer.post("/api/auth/logout", headers=csrf),
+    )
+
+    assert logout.status_code == 204
+    assert (edit.status_code, edit.get_json()["code"]) == (403, "csrf_failed")
+    signed_in = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": TEACHER_PASSWORD},
+        headers=anonymous_csrf(client),
+    )
+    assert signed_in.status_code == 200
+    assert client.get(url).get_json() == created
+
+
 def test_create_that_loses_a_race_to_the_unique_constraint(
     client: FlaskClient,
     csrf: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
-    same_id: bool,
-    status: int,
-    code: str | None,
 ) -> None:
     """Without SQLite's write lock (PostgreSQL), a create can miss a row committed meanwhile."""
     created = create_example(client, csrf)
@@ -314,17 +317,13 @@ def test_create_that_loses_a_race_to_the_unique_constraint(
         return None if len(calls) == 1 else real_stored(*args)
 
     monkeypatch.setattr(assessments, "_stored", blind_first_check)
-    target = created["id"] if same_id else "7c4d2e1f-0a9b-4c8d-9e7f-6a5b4c3d2e1f"
+    target = created["id"]
 
     response = client.put(f"/api/assessments/{target}", json=example, headers=csrf)
 
     assert len(calls) == 2  # the insert failed and the stored state was read again
-    assert response.status_code == status
-    if code is None:
-        assert response.get_json() == created
-    else:
-        assert response.get_json()["code"] == code
-    assert client.get("/api/session").get_json()["assessment"]["id"] == created["id"]
+    assert response.status_code == 200
+    assert response.get_json() == created
 
 
 @pytest.mark.parametrize("first", ["edit", "approve"])

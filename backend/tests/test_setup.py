@@ -65,7 +65,6 @@ def test_edit_replaces_the_setup_and_bumps_the_revision(
     ]
     assert body["createdAt"] == created["createdAt"]
     assert client.get(_url(created, "")).get_json() == body
-    assert client.get("/api/session").get_json()["assessment"]["revision"] == 2
 
 
 def test_edit_use_case_checks_the_revision_before_writing(
@@ -77,12 +76,13 @@ def test_edit_use_case_checks_the_revision_before_writing(
     with app.app_context(), read_transaction() as conn:
         owner = load_session(conn, cookie.value)
     assert owner is not None
+    assert owner.teacher_id is not None
     data = SetupIn.model_validate(_setup(1, goals=[{"text": "Only goal."}]))
 
     with app.app_context(), write_transaction() as conn:
-        edited = edit_setup(conn, owner.id, UUID(created["id"]), data)
+        edited = edit_setup(conn, owner.teacher_id, UUID(created["id"]), data)
     with app.app_context(), write_transaction() as conn, pytest.raises(ApiError) as caught:
-        edit_setup(conn, owner.id, UUID(created["id"]), data)
+        edit_setup(conn, owner.teacher_id, UUID(created["id"]), data)
 
     assert (edited.revision, [g.text for g in edited.goals]) == (2, ["Only goal."])
     assert (caught.value.status, caught.value.code) == (409, "stale_revision")

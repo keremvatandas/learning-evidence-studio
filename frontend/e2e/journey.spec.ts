@@ -6,6 +6,29 @@ const Q1_ANSWER =
 const Q2_ANSWER =
   'Catch the store timeout and return 503 so the client retries.'
 const G2_NOTE = 'Ask which failure the new test would simulate.'
+const PASSWORD = 'correct horse battery'
+
+/** Register a new teacher; every test and browser gets its own (one database). */
+async function registerTeacher(page: Page): Promise<string> {
+  const email = `teacher-${crypto.randomUUID()}@example.com`
+  await page.goto('/')
+  await expect(heading(page, 'Sign in')).toBeFocused()
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Create an account' }).click()
+  await expect(heading(page, 'Create an account')).toBeFocused()
+  await page.getByRole('textbox', { name: 'Email' }).fill(email)
+  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(heading(page, 'Your assessments')).toBeFocused()
+  await expect(page).toHaveURL(/\/assessments$/)
+  await expectAccessible(page)
+  return email
+}
+
+async function newAssessment(page: Page) {
+  await page.getByRole('link', { name: 'New assessment' }).click()
+  await expect(heading(page, 'Set up an assessment')).toBeFocused()
+}
 
 /** Fail on serious or critical axe violations only. */
 async function expectAccessible(page: Page) {
@@ -89,12 +112,15 @@ test('teacher sets up, student answers, teacher decides', async ({
   baseURL,
 }) => {
   // Teacher: setup and question review.
-  await page.goto('/')
-  await expect(heading(page, 'Set up an assessment')).toBeFocused()
+  const email = await registerTeacher(page)
+  await expect(page.getByText('No assessments yet.')).toBeVisible()
+  await newAssessment(page)
   await expectAccessible(page)
   await page.getByRole('button', { name: 'Review question drafts' }).click()
 
   await expect(heading(page, 'Review question drafts')).toBeVisible()
+  await expect(page).toHaveURL(/\/assessments\/[0-9a-f-]{36}$/)
+  const assessmentId = new URL(page.url()).pathname.split('/').at(-1) ?? ''
   await expectAccessible(page)
   await page
     .getByRole('button', { name: 'Approve and start interview' })
@@ -192,17 +218,46 @@ test('teacher sets up, student answers, teacher decides', async ({
   )
   await page.emulateMedia({ media: 'screen' })
 
-  // Another device (a fresh context) cannot see this report.
-  const session = await page.request.get('/api/session')
-  const { assessment } = (await session.json()) as {
-    assessment: { id: string }
-  }
+  // Another teacher (a fresh context) cannot see this report.
   const other = await browser.newContext()
+  const anonymous = (await (
+    await other.request.get(`${baseURL}/api/session`)
+  ).json()) as { csrfToken: string }
+  const registered = await other.request.post(`${baseURL}/api/auth/register`, {
+    data: {
+      email: `other-${crypto.randomUUID()}@example.com`,
+      password: PASSWORD,
+    },
+    headers: { 'X-CSRF-Token': anonymous.csrfToken },
+  })
+  expect(registered.status()).toBe(201)
   const response = await other.request.get(
-    `${baseURL}/api/assessments/${assessment.id}/report`,
+    `${baseURL}/api/assessments/${assessmentId}/report`,
   )
   expect(response.status()).toBe(404)
   await other.close()
+
+  // The dashboard lists it; signing out and in again keeps it.
+  await page.getByRole('link', { name: 'Your assessments' }).click()
+  await expect(heading(page, 'Your assessments')).toBeFocused()
+  await expect(page.getByRole('listitem')).toContainText('In review')
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(heading(page, 'Sign in')).toBeFocused()
+  await page.getByRole('textbox', { name: 'Email' }).fill(email)
+  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(heading(page, 'Your assessments')).toBeFocused()
+
+  // Deleting asks first and names what goes with it.
+  page.once('dialog', (dialog) => {
+    expect(dialog.message()).toBe(
+      'Delete “Reservation lookup”? This also deletes its learning goals, 3 questions, 2 answers, and 2 decisions. You cannot undo this.',
+    )
+    void dialog.accept()
+  })
+  await page.getByRole('button', { name: 'Delete Reservation lookup' }).click()
+  await expect(page.getByText('No assessments yet.')).toBeVisible()
 })
 
 test('teacher keeps the ready-made questions and writes one for an edited goal', async ({
@@ -229,8 +284,8 @@ test('teacher keeps the ready-made questions and writes one for an edited goal',
     ],
   ]
 
-  await page.goto('/')
-  await expect(heading(page, 'Set up an assessment')).toBeFocused()
+  await registerTeacher(page)
+  await newAssessment(page)
   await page.getByRole('textbox', { name: 'G2' }).fill(newGoal)
   await page.getByRole('button', { name: 'Review question drafts' }).click()
 

@@ -10,10 +10,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
-from studio.assessments import create_assessment
-from studio.db import read_transaction, write_transaction
-from studio.errors import ApiError
-from studio.schemas import AssessmentIn
+from studio.db import read_transaction
 from studio.tables import assessment
 from tests.conftest import approve_example, create_example, start_session
 
@@ -77,11 +74,6 @@ def test_create_returns_the_full_assessment(client: FlaskClient, csrf: dict[str,
     assert body["questions"] == []
     assert body["answers"] == []
     assert client.get(f"/api/assessments/{assessment_id}").get_json() == body
-    assert client.get("/api/session").get_json()["assessment"] == {
-        "id": assessment_id,
-        "state": "setup",
-        "revision": 1,
-    }
 
 
 def test_replayed_create_returns_the_stored_record(
@@ -110,18 +102,19 @@ def test_replay_after_setup_returns_the_stored_record(
     assert replay.get_json() == approved
 
 
-def test_second_assessment_in_one_session_conflicts(
+def test_a_teacher_can_create_several_assessments(
     client: FlaskClient, csrf: dict[str, str]
 ) -> None:
-    create_example(client, csrf)
+    first = create_example(client, csrf)
 
-    response = client.put(f"/api/assessments/{uuid4()}", json=_payload(), headers=csrf)
+    second = client.put(f"/api/assessments/{uuid4()}", json=_payload(), headers=csrf)
 
-    assert response.status_code == 409
-    assert response.get_json()["code"] == "assessment_exists"
+    assert second.status_code == 201
+    assert second.get_json()["id"] != first["id"]
+    assert client.get(f"/api/assessments/{first['id']}").status_code == 200
 
 
-def test_other_session_cannot_see_or_claim_the_assessment(
+def test_another_teacher_cannot_see_or_claim_the_assessment(
     app: Flask, client: FlaskClient, csrf: dict[str, str]
 ) -> None:
     created = create_example(client, csrf)
@@ -138,22 +131,13 @@ def test_other_session_cannot_see_or_claim_the_assessment(
     assert _assessment_count(app) == 1
 
 
-def test_create_for_a_deleted_session_is_rejected_like_a_stale_token(app: Flask) -> None:
-    data = AssessmentIn.model_validate(_payload())
-
-    with app.app_context(), write_transaction() as conn, pytest.raises(ApiError) as caught:
-        create_assessment(conn, "deleted-session", uuid4(), data)
-
-    assert (caught.value.status, caught.value.code) == (403, "csrf_failed")
-    assert _assessment_count(app) == 0
-
-
-def test_read_without_session_is_not_found(app: Flask, client: FlaskClient) -> None:
+def test_reading_without_signing_in_is_rejected(app: Flask, client: FlaskClient) -> None:
     created = create_example(client, start_session(client))
 
     response = app.test_client().get(f"/api/assessments/{created['id']}")
 
-    assert response.status_code == 404
+    assert response.status_code == 401
+    assert response.get_json() == {"code": "not_signed_in", "message": "Sign in to continue."}
 
 
 def test_invalid_field_reports_its_path_without_echoing_input(

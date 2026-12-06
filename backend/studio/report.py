@@ -62,9 +62,9 @@ def _reviews(conn: Connection, assessment_id: UUID) -> dict[UUID, ReportReview]:
     return reviews
 
 
-def get_report(conn: Connection, session_id: str, assessment_id: UUID) -> ReportOut:
+def get_report(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> ReportOut:
     """Return every goal with its questions, the original answers, coverage and review."""
-    row = load_assessment(conn, session_id, assessment_id, Action.REPORT)
+    row = load_assessment(conn, teacher_id, assessment_id, Action.REPORT)
     questions: defaultdict[UUID, list[ReportQuestion]] = defaultdict(list)
     coverage: defaultdict[UUID, list[Coverage]] = defaultdict(list)
     for q in conn.execute(
@@ -111,10 +111,10 @@ def get_report(conn: Connection, session_id: str, assessment_id: UUID) -> Report
 
 
 def save_review(
-    conn: Connection, session_id: str, assessment_id: UUID, goal_id: UUID, data: ReviewIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, goal_id: UUID, data: ReviewIn
 ) -> ReviewOut:
     """Replace a goal's decision and citations in one step; a rejection changes nothing."""
-    load_assessment(conn, session_id, assessment_id, Action.REVIEW, lock=True)
+    load_assessment(conn, teacher_id, assessment_id, Action.REVIEW, lock=True)
     owned = conn.execute(
         select(goal.c.id).where(goal.c.id == goal_id, goal.c.assessment_id == assessment_id)
     ).first()

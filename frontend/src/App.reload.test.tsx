@@ -7,7 +7,6 @@ import {
   approveQuestions,
   createAssessment,
   draftQuestions,
-  endSession,
   getAssessment,
   getExample,
   getReport,
@@ -30,7 +29,6 @@ import { freshSession, loadApplied, sessionIn } from './test/session'
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
   getSession: vi.fn(),
-  endSession: vi.fn(),
   getExample: vi.fn(),
   getAssessment: vi.fn(),
   createAssessment: vi.fn(),
@@ -105,7 +103,11 @@ describe('App when the teacher moves on during a reload', () => {
     freshSession()
     vi.mocked(createAssessment)
       .mockRejectedValueOnce(
-        new ApiError(409, 'assessment_exists', 'Already exists.'),
+        new ApiError(
+          409,
+          'stale_revision',
+          'The assessment has changed; reload it.',
+        ),
       )
       .mockResolvedValueOnce(makeAssessment())
     vi.mocked(draftQuestions).mockResolvedValue({
@@ -134,7 +136,7 @@ describe('App when the teacher moves on during a reload', () => {
       screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'false')
   })
 
   it('keeps the drafts when the older load fails afterwards', async () => {
@@ -149,37 +151,6 @@ describe('App when the teacher moves on during a reload', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Review question drafts' }),
     ).toBeInTheDocument()
-  })
-})
-
-describe('App while a conflict reload is under way', () => {
-  it('does not offer Start over until the reload settles', async () => {
-    freshSession()
-    vi.mocked(createAssessment).mockRejectedValue(
-      new ApiError(409, 'assessment_exists', 'Already exists.'),
-    )
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-    const create = await screen.findByRole('button', {
-      name: 'Review question drafts',
-    })
-    // The reload has the new session (and its token) but not yet its example.
-    let finishLoad: () => void = () => {}
-    vi.mocked(getExample).mockReturnValue(
-      new Promise((resolve) => (finishLoad = () => resolve(example))),
-    )
-    await user.click(create)
-    await vi.waitFor(() => expect(getExample).toHaveBeenCalledTimes(2))
-
-    const reset = screen.getByRole('button', { name: 'Start over' })
-    expect(reset).toBeDisabled()
-    await user.click(reset)
-    expect(confirm).not.toHaveBeenCalled()
-    expect(endSession).not.toHaveBeenCalled()
-
-    await act(async () => finishLoad())
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
   })
 })
 

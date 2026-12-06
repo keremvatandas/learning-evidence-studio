@@ -1,10 +1,10 @@
 # Learning Evidence Studio
 
-A small web app for one supervised assessment conversation. A teacher picks a
-piece of student work and the learning goals it should demonstrate, the student
-answers a few questions about that work on the same device, and the teacher
-then decides, goal by goal, whether the answers are sufficient evidence, citing
-the answers the decision rests on.
+A small web app for supervised assessment conversations. A teacher signs in,
+keeps assessments on one dashboard and picks student work and learning goals.
+The student answers questions on the same device. The teacher decides, goal
+by goal, whether the answers provide sufficient evidence and cites the
+answers behind each decision.
 
 It is a prototype built around one question: after a submission is handed in,
 what should a teacher ask to see the skill itself, and which observation does
@@ -16,7 +16,8 @@ question generation by a language model is not implemented.
 
 ## How it works
 
-The app runs on one device that changes hands twice.
+The teacher signs in and opens an assessment from **Your assessments**. The
+assessment takes place on one device that changes hands twice.
 
 | Step | Who | What happens |
 | --- | --- | --- |
@@ -50,26 +51,51 @@ You need Docker with Compose 2.24 or newer. Port 8000 must be free.
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8000>, not the `0.0.0.0` address in the server log:
-browsers do not treat that one as a secure context, and the app needs one.
-The built-in example ("Reservation lookup", a
-five-line Flask-style function with two learning goals) is loaded.
+Open <http://127.0.0.1:8000>. The app needs a secure browser context for
+Web Locks, which browsers provide on `127.0.0.1` and `localhost`.
 
-1. Press **Review question drafts**, then **Approve and start interview**.
-2. On the handoff screen press **Start interview**. Answer or skip the three
+1. Press **Create an account**, enter an email and a password of at least
+   eight characters, then press **Create account**. You can sign in as soon
+   as the account is created.
+2. On **Your assessments**, select **New assessment** to load the built-in
+   example, "Reservation lookup".
+3. Press **Review question drafts**, then **Approve and start interview**.
+4. On the handoff screen press **Start interview**. Answer or skip the three
    questions and press **Finish interview**.
-3. Press **Open teacher review**. For each goal choose a decision, tick the
+5. Press **Open teacher review**. For each goal choose a decision, tick the
    answers it rests on and press **Save decision**. Follow a cited label such
    as "Q1" to jump to the answer, or a line reference to highlight those lines
    in the source.
-4. **Print report / PDF** prints the same evidence and decisions.
+6. **Print report / PDF** prints the same evidence and decisions.
 
-**Start over** in the header deletes the assessment with its answers and
-decisions and brings back the example.
+While the example's title, file name and source text stay the same, each
+unchanged goal keeps its ready-made questions. Write questions for the goals
+you add or edit.
 
-The ready-made questions belong to the example. If you add or change a goal,
-the goals you left alone keep theirs and you write one for each new goal; if
-you change the title, file name or source, you write them all.
+Return to **Your assessments** from a teacher screen to reopen or delete an
+assessment, or to sign out. Deleting asks for confirmation and removes the
+assessment with its goals, questions, answers and decisions.
+
+### Upgrade from version 1
+
+To upgrade, start version 2 with a fresh database. The app refuses to open a
+version 1 database and leaves it intact. To keep the old data, retain the old
+volume or database file and point `STUDIO_DATABASE_URL` at a new file. If you
+have decided to discard all version 1 data, `docker compose down -v` deletes
+the old volume. Then `docker compose up --build` starts the app with a fresh one.
+
+### Reset a forgotten password
+
+The operator can reset a password and sign the teacher out of every session.
+The command prompts twice for the new password.
+
+```bash
+docker compose exec studio flask --app studio.app:create_app reset-password teacher@example.com
+```
+
+For a local installation, run `uv run flask --app studio.app:create_app
+reset-password teacher@example.com` from `backend/` with the same database
+configuration as the server.
 
 ## Develop
 
@@ -147,28 +173,25 @@ it to `.env` to override the defaults.
 
 ## What is stored
 
-- There are no accounts. The browser gets an anonymous session cookie; the
-  server stores only a hash of it.
-- A session holds one assessment: its title, source text, goals, questions,
-  the student's answers and the teacher's decisions. Another browser cannot
-  read it.
-- **Start over** deletes all of it for that session. Nothing on the server
-  expires on its own, while access depends on the browser's session cookie:
-  once the browser drops it, the data stays stored but can no longer be opened.
-  `docker compose down -v` removes the volume with every session.
-- The browser also keeps one small record in its local storage: the id of the
-  assessment and the step last opened on this device, so that a reload does
-  not skip a handoff screen. **Start over** removes it.
+- The teacher account stores an email and a scrypt password hash. The server
+  stores a hash of each session cookie token.
+- The teacher owns their assessments, including the source text, goals,
+  questions, student answers and teacher decisions. Signing in again restores
+  access to them. **Delete** removes an individual assessment and its contents.
+- The browser keeps the most recently opened assessment id and the step
+  entered on that device in local storage to preserve the handoff on reload.
 - The app makes no requests to other services and has no analytics.
 
 ## Limits of this prototype
 
-- Built for a demonstration with synthetic material. It has no teacher or
-  student accounts, no roles enforced by login and no data retention policy,
-  so it is not ready for real student data.
-- One device, one assessment per session. Question drafts being edited live in
-  the browser until they are approved; a reload before that loses them (the
-  page asks first).
+- The prototype is for supervised demos with synthetic material. During
+  handoff, the student uses the teacher's signed-in browser. Sessions and
+  assessment data have no automatic expiry.
+- Anyone who can reach the server can register. Registration reveals whether
+  an email already has an account. There is no email verification or password
+  reset email. Failed sign-ins are limited per email in the server process.
+- Question drafts live in the browser until approval. Reloading before then
+  loses edits, and the page asks for confirmation first.
 - Input is limited in size: source text up to 32 KiB (UTF-8), an answer up to
   4000 characters, a request body up to 64 KiB where the API reads one (GET
   and DELETE bodies are not read, so not checked).

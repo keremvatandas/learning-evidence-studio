@@ -3,14 +3,13 @@
 To try the API interactively instead, open Swagger UI at `/api/docs` (see
 [api.md](api.md#the-reference)).
 
-One assessment through the [HTTP API](api.md), from a new session to a saved
-decision. It needs `curl`, `jq` and `uuidgen`; with `make dev` set
-`API=http://127.0.0.1:8000/api`. The transcript was recorded against a local
-API on port 8020 with a fresh database, and every command was run as shown.
-Responses are trimmed with `…` to what the next step needs.
+Follow one assessment from account creation to a saved decision using
+`curl`, `jq` and `uuidgen`. Start the app with `make dev` or Docker Compose.
+The commands create a fresh demo account on each run. Example response
+bodies abbreviate generated values and fields with `…`.
 
 ```bash
-API=http://127.0.0.1:8020/api
+API=http://127.0.0.1:8000/api
 WORK=$(mktemp -d)
 JAR=$WORK/cookies.txt
 ```
@@ -26,10 +25,26 @@ CSRF=$(curl -s -b "$JAR" "$API/session" | jq -r .csrfToken)
 HTTP/1.1 200 OK
 Set-Cookie: studio_session=Xmzo…; HttpOnly; Path=/; SameSite=Strict
 …
-{"csrfToken":"bZXD…","assessment":null}
+{"csrfToken":"bZXD…","teacher":null}
 ```
 
-**2. Create the assessment** from the example, under an id of your choice.
+**2. Create a teacher account.** Registration signs you in. Save the new
+cookie in the jar and use the new CSRF token for the remaining requests.
+
+```bash
+EMAIL="teacher-$(uuidgen | tr 'A-Z' 'a-z')@example.com"
+curl -s -b "$JAR" -c "$JAR" -X POST -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/json' \
+  --data "$(jq -n --arg email "$EMAIL" '{email: $email, password: "correct horse battery"}')" \
+  "$API/auth/register" | tee "$WORK/teacher.json"; echo
+CSRF=$(jq -r .csrfToken "$WORK/teacher.json")
+```
+
+```text
+{"csrfToken":"…","teacher":{"id":"…","email":"teacher-…@example.com"}}
+```
+
+**3. Create the assessment** from the example, under an id of your choice.
 
 ```bash
 curl -s "$API/example" > "$WORK/example.json"
@@ -59,7 +74,7 @@ curl -s -b "$JAR" -X PUT -w '\n%{http_code}\n' \
 403
 ```
 
-**3. Draft questions** for revision 1. The example gets the ready-made set.
+**4. Draft questions** for revision 1. The example gets the ready-made set.
 
 ```bash
 curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" \
@@ -72,7 +87,7 @@ curl -s -b "$JAR" -X POST -H "X-CSRF-Token: $CSRF" \
 {"mode":"offline","questions":[{"goalId":"443b31aa-…","factor":"knowledge",…},{"goalId":"87a3e9e5-…","factor":"application",…},{"goalId":"87a3e9e5-…","factor":"self_evaluation",…}]}
 ```
 
-**4. Approve** the drafts unchanged; the interview starts at revision 2.
+**5. Approve** the drafts unchanged. The interview starts at revision 2.
 
 ```bash
 jq '{revision: 1, questions: .questions}' "$WORK/drafts.json" |
@@ -85,7 +100,7 @@ jq '{revision: 1, questions: .questions}' "$WORK/drafts.json" |
 {"state":"interview","revision":2,"questions":[{"id":"b91a1a20-…","position":1,"goalId":"443b31aa-…",…},{"id":"662af97d-…","position":2,…},{"id":"ff44f97c-…","position":3,…}]}
 ```
 
-**5. Answer** Q1 and skip Q2.
+**6. Answer** Q1 and skip Q2.
 
 ```bash
 Q1=$(jq -r '.questions[0].id' "$WORK/interview.json")
@@ -105,7 +120,7 @@ curl -s -b "$JAR" -X PUT -H "X-CSRF-Token: $CSRF" \
 {"questionId":"662af97d-…","status":"skipped","text":"",…}
 ```
 
-**6. Complete** the interview, recording the unanswered Q3 as skipped.
+**7. Complete** the interview, recording the unanswered Q3 as skipped.
 
 ```bash
 curl -s -b "$JAR" -X PUT -H "X-CSRF-Token: $CSRF" \
@@ -118,7 +133,7 @@ curl -s -b "$JAR" -X PUT -H "X-CSRF-Token: $CSRF" \
 {"state":"review","revision":3}
 ```
 
-**7. Read the report** and take the first goal's id.
+**8. Read the report** and take the first goal's id.
 
 ```bash
 curl -s -b "$JAR" "$API/assessments/$ID/report" | tee "$WORK/report.json" |
@@ -134,7 +149,7 @@ curl -s -b "$JAR" "$API/assessments/$ID/report" | tee "$WORK/report.json" |
 }
 ```
 
-**8. Record a decision** for the first goal. Citing Q2, which belongs to the
+**9. Record a decision** for the first goal. Citing Q2, which belongs to the
 second goal, is refused; citing the answered Q1 is saved.
 
 ```bash

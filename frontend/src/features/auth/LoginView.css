@@ -1,0 +1,7 @@
+.login-form {
+  max-width: 28rem;
+}
+
+.login-field + .login-field {
+  margin-top: var(--space-4);
+}
