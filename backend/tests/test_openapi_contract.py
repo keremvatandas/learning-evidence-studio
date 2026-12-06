@@ -32,6 +32,7 @@ CONFLICTS: dict[tuple[str, str], tuple[Start, int]] = {
     ("putCompletion", "invalid_state"): (create_example, 1),
     ("putCompletion", "stale_revision"): (approve_example, 1),
     ("putCompletion", "unanswered_questions"): (approve_example, 2),
+    ("startSupervisedInterview", "invalid_state"): (create_example, 1),
     ("getReport", "invalid_state"): (approve_example, 0),
     ("putReview", "invalid_state"): (approve_example, 0),
 }
@@ -128,7 +129,6 @@ def test_a_journey_through_every_operation_matches_the_document(
     learner.csrf = {"X-CSRF-Token": learner.call("GET", "/api/session")["csrfToken"]}
     session = learner.call("POST", "/api/auth/student", {"code": code})
     learner.csrf = {"X-CSRF-Token": session["csrfToken"]}
-    call("PUT", f"{url}/answers/{q1['id']}", {"status": "answered", "text": "Nothing found."})
     assert learner.call("GET", "/api/student/assessment")["state"] == "interview"
     learner.call(
         "PUT", f"/api/student/answers/{q1['id']}", {"status": "answered", "text": "Student answer."}
@@ -149,6 +149,8 @@ def test_a_journey_through_every_operation_matches_the_document(
     copied = call("POST", f"{url}/copy")
     assert copied["answers"] == []
     call("DELETE", f"/api/assessments/{copied['id']}")
+    copy_url = f"{url}/copies/{uuid4()}"
+    assert call("PUT", copy_url) == call("PUT", copy_url)
     call("DELETE", url)
     call("POST", "/api/auth/logout")
 
@@ -156,6 +158,13 @@ def test_a_journey_through_every_operation_matches_the_document(
     journey.csrf = {"X-CSRF-Token": call("GET", "/api/session")["csrfToken"]}
     journey.csrf = {"X-CSRF-Token": call("POST", "/api/auth/login", credentials)["csrfToken"]}
     supervised = approve_example(journey.client, journey.csrf)
+    supervised_url = f"/api/assessments/{supervised['id']}"
+    call("POST", f"{supervised_url}/supervised-interview")
+    call(
+        "PUT",
+        f"{supervised_url}/answers/{supervised['questions'][0]['id']}",
+        {"status": "answered", "text": "Nothing found."},
+    )
     call(
         "PUT",
         f"/api/assessments/{supervised['id']}/completion",
@@ -187,6 +196,7 @@ def _request(
             {"revision": revision, "questions": [question | {"lineStart": 1, "lineEnd": 1}] * 3},
         ),
         "putAnswer": ("PUT", f"{url}/answers/{uuid4()}", {"status": "skipped", "text": ""}),
+        "startSupervisedInterview": ("POST", f"{url}/supervised-interview", None),
         "putCompletion": (
             "PUT",
             f"{url}/completion",
@@ -252,17 +262,18 @@ def _provoke(
             headers=anonymous_csrf(learner),
         )
         assert student_sign_in.status_code == 200
+        student_csrf = {"X-CSRF-Token": student_sign_in.get_json()["csrfToken"]}
         if code == "invalid_state":
             assert (
-                client.put(
-                    f"{assessment_url}/completion",
-                    headers=csrf,
+                learner.put(
+                    "/api/student/completion",
+                    headers=student_csrf,
                     json={"revision": 2, "confirmSkipped": True},
                 ).status_code
                 == 200
             )
         client = learner
-        csrf = {"X-CSRF-Token": student_sign_in.get_json()["csrfToken"]}
+        csrf = student_csrf
         if operation_id == "putStudentAnswer":
             url = f"/api/student/answers/{approved['questions'][0]['id']}"
         if code in {"invalid_state", "stale_revision", "unanswered_questions"}:
@@ -344,6 +355,21 @@ def _provoke(
     if code == "not_signed_in":
         visitor = app.test_client()
         return visitor.open(url, method=method.upper(), headers=anonymous_csrf(visitor), json={})
+    if code == "student_session_active":
+        approved = approve_example(client, csrf)
+        base = f"/api/assessments/{approved['id']}"
+        invite = client.post(f"{base}/student-code", headers=csrf).get_json()["code"]
+        learner = app.test_client()
+        assert (
+            learner.post(
+                "/api/auth/student", json={"code": invite}, headers=anonymous_csrf(learner)
+            ).status_code
+            == 200
+        )
+        return _request(client, csrf, approved, operation_id, 2)
+    if code == "copy_id_in_use":
+        source = create_example(client, csrf)["id"]
+        return client.put(f"/api/assessments/{source}/copies/{source}", headers=csrf)
     if operation_id == "issueStudentCode" and code == "invalid_state":
         created = create_example(client, csrf)
         return client.post(f"/api/assessments/{created['id']}/student-code", headers=csrf)

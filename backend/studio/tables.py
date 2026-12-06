@@ -81,6 +81,13 @@ assessment = Table(
 )
 
 # Additive tables for existing version-2 databases. No existing row changes shape.
+assessment_copy = Table(
+    "assessment_copy",
+    metadata,
+    Column("assessment_id", ForeignKey("assessment.id", ondelete="CASCADE"), primary_key=True),
+    Column("source_id", Uuid, nullable=False),  # a copy outlives its source assessment
+)
+
 student_access = Table(
     "student_access",
     metadata,

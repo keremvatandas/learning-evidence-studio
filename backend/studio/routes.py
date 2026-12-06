@@ -571,7 +571,34 @@ def copy_for_student(assessment_id: UUID) -> ResponseReturnValue:
     """Copy the teacher's assignment and eligible questions into a new student interview."""
     teacher_id = _teacher_id()
     with _assessment_action() as conn:
-        return _json(questions.copy_for_student(conn, teacher_id, assessment_id), 201)
+        copied, _ = questions.copy_for_student(conn, teacher_id, assessment_id, uuid4())
+        return _json(copied, 201)
+
+
+@api.put("/assessments/<uuid:assessment_id>/copies/<uuid:copy_id>")
+@operation(tag="Setup", response=AssessmentOut, statuses=(200, 201), errors=("copy_id_in_use",))
+def put_student_copy(assessment_id: UUID, copy_id: UUID) -> ResponseReturnValue:
+    """Copy the interview to a client-chosen UUID.
+
+    Reuse the copy UUID on retry. A replay returns the current copy, preserving its
+    answers and edits. The UUID cannot name another assessment or a copy of another source.
+    """
+    teacher_id = _teacher_id()
+    with _assessment_action() as conn:
+        copied, created = questions.copy_for_student(conn, teacher_id, assessment_id, copy_id)
+        return _json(copied, 201 if created else 200)
+
+
+@api.post("/assessments/<uuid:assessment_id>/supervised-interview")
+@operation(tag="Student", response=AssessmentOut, action=Action.ANSWER)
+def start_supervised_interview(assessment_id: UUID) -> ResponseReturnValue:
+    """Continue on the teacher's device, revoking the student code or separate session.
+
+    The response includes all answers saved before the handoff.
+    """
+    teacher_id = _teacher_id()
+    with _assessment_action() as conn:
+        return _json(student.start_supervised(conn, teacher_id, assessment_id))
 
 
 @api.get("/student/assessment")
@@ -597,7 +624,7 @@ def put_student_answer(question_id: UUID) -> ResponseReturnValue:
     session_id, assessment_id = _student_session()
     data = _parse(AnswerIn)
     with _assessment_action() as conn:
-        teacher_id = student.assessment_owner(conn, assessment_id, session_id)
+        teacher_id = student.assessment_owner(conn, assessment_id, session_id, lock=True)
         return _json(interview.save_answer(conn, teacher_id, assessment_id, question_id, data))
 
 
@@ -615,12 +642,18 @@ def put_student_completion() -> ResponseReturnValue:
     session_id, assessment_id = _student_session()
     data = _parse(CompletionIn)
     with _assessment_action() as conn:
-        teacher_id = student.assessment_owner(conn, assessment_id, session_id)
+        teacher_id = student.assessment_owner(conn, assessment_id, session_id, lock=True)
         return _json(interview.complete_interview(conn, teacher_id, assessment_id, data))
 
 
 @api.put("/assessments/<uuid:assessment_id>/answers/<uuid:question_id>")
-@operation(tag="Interview", request=AnswerIn, response=AnswerOut, action=Action.ANSWER)
+@operation(
+    tag="Interview",
+    request=AnswerIn,
+    response=AnswerOut,
+    action=Action.ANSWER,
+    errors=("student_session_active",),
+)
 def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     """Store or replace one answer.
 
@@ -631,6 +664,7 @@ def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     teacher_id = _teacher_id()
     data = _parse(AnswerIn)
     with _assessment_action() as conn:
+        student.require_supervised_write(conn, teacher_id, assessment_id, Action.ANSWER)
         return _json(interview.save_answer(conn, teacher_id, assessment_id, question_id, data))
 
 
@@ -640,7 +674,7 @@ def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     request=CompletionIn,
     response=CompletionOut,
     action=Action.COMPLETE,
-    errors=("stale_revision", "unanswered_questions"),
+    errors=("stale_revision", "unanswered_questions", "student_session_active"),
 )
 def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     """End the interview and open the review.
@@ -652,6 +686,7 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     teacher_id = _teacher_id()
     data = _parse(CompletionIn)
     with _assessment_action() as conn:
+        student.require_supervised_write(conn, teacher_id, assessment_id, Action.COMPLETE)
         return _json(interview.complete_interview(conn, teacher_id, assessment_id, data))
 
 

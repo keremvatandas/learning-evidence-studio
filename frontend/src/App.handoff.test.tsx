@@ -8,6 +8,7 @@ import {
   completeInterview,
   draftQuestions,
   getReport,
+  startSupervisedInterview,
   type Answer,
 } from './api'
 import {
@@ -31,6 +32,7 @@ vi.mock('./api', async (importOriginal) => ({
   approveQuestions: vi.fn(),
   completeInterview: vi.fn(),
   getReport: vi.fn(),
+  startSupervisedInterview: vi.fn(),
 }))
 
 const CONFLICT_NOTICE =
@@ -56,6 +58,9 @@ function reloadPage(page: RenderResult) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(startSupervisedInterview).mockResolvedValue(
+    makeAssessment({ state: 'interview', revision: 2, questions }),
+  )
 })
 
 afterEach(() => {
@@ -63,6 +68,46 @@ afterEach(() => {
 })
 
 describe('App when an in-place reload lands in the other role’s state', () => {
+  it('asks for a handback when another device is answering the interview', async () => {
+    supervisedSessionIn(
+      makeAssessment({
+        state: 'interview',
+        revision: 2,
+        questions,
+        answers: [Q1, Q2, Q3].map(answered),
+      }),
+    )
+    vi.mocked(completeInterview).mockRejectedValue(
+      new ApiError(
+        409,
+        'student_session_active',
+        'A student session is active.',
+      ),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Finish interview' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Hand the device back to your teacher',
+      }),
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('link', { name: 'Your assessments' }),
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Open teacher controls' }),
+    )
+    expect(
+      await screen.findByRole('button', {
+        name: 'Continue with the same student on this device',
+      }),
+    ).toBeVisible()
+  })
+
   it('asks the student to hand the device back before showing the report', async () => {
     supervisedSessionIn(
       makeAssessment({

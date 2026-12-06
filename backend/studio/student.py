@@ -7,15 +7,42 @@ from uuid import UUID
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from studio.assessments import load_assessment
+from studio.assessments import get_assessment, load_assessment
 from studio.errors import ApiError
 from studio.lifecycle import Action, State
-from studio.schemas import StudentCodeOut
+from studio.schemas import AssessmentOut, StudentCodeOut
 from studio.tables import answer, assessment, question, student_access, student_session
 
 
 def _code_hash(code: str) -> str:
     return hashlib.sha256(code.encode("ascii")).hexdigest()
+
+
+def _revoke_access(conn: Connection, assessment_id: UUID) -> None:
+    # The foreign key also removes the previous student's session binding.
+    conn.execute(delete(student_access).where(student_access.c.assessment_id == assessment_id))
+
+
+def start_supervised(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> AssessmentOut:
+    """Move the interview to the teacher's device and return the latest saved answers."""
+    load_assessment(conn, teacher_id, assessment_id, Action.ANSWER, lock=True)
+    _revoke_access(conn, assessment_id)
+    return get_assessment(conn, teacher_id, assessment_id)
+
+
+def require_supervised_write(
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, action: Action
+) -> None:
+    load_assessment(conn, teacher_id, assessment_id, action, lock=True)
+    session_id = conn.execute(
+        select(student_session.c.session_id).where(student_session.c.assessment_id == assessment_id)
+    ).scalar_one_or_none()
+    if session_id is not None:
+        raise ApiError(
+            409,
+            "student_session_active",
+            "A student session is using this interview. Continue on this device to switch.",
+        )
 
 
 def issue_code(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> StudentCodeOut:
@@ -28,8 +55,7 @@ def issue_code(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> Stude
         )
     code = secrets.token_urlsafe(16)
     expires_at = datetime.now(UTC) + timedelta(hours=1)
-    # The foreign key also revokes the previous student's access.
-    conn.execute(delete(student_access).where(student_access.c.assessment_id == assessment_id))
+    _revoke_access(conn, assessment_id)
     conn.execute(
         insert(student_access).values(
             assessment_id=assessment_id,
@@ -81,8 +107,15 @@ def claim_code(conn: Connection, code: str) -> UUID:
     )
 
 
-def assessment_owner(conn: Connection, assessment_id: UUID, session_id: str) -> UUID:
+def assessment_owner(
+    conn: Connection, assessment_id: UUID, session_id: str, *, lock: bool = False
+) -> UUID:
     """Resolve the owner of the assessment named by a verified student session."""
+    if lock:
+        # Re-read the binding after taking the lock shared with code issuance and handoff.
+        conn.execute(
+            select(assessment.c.id).where(assessment.c.id == assessment_id).with_for_update()
+        ).first()
     owner: UUID | None = conn.execute(
         select(assessment.c.teacher_id)
         .join(student_session, student_session.c.assessment_id == assessment.c.id)

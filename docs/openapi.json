@@ -1162,6 +1162,142 @@
         ]
       }
     },
+    "/assessments/{assessmentId}/copies/{copyId}": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "operationId": "putStudentCopy",
+        "summary": "Copy the interview to a client-chosen UUID.",
+        "description": "Reuse the copy UUID on retry. A replay returns the current copy, preserving its\nanswers and edits. The UUID cannot name another assessment or a copy of another source.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "copyId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CopyIdInUse"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/assessments/{assessmentId}/supervised-interview": {
+      "post": {
+        "tags": [
+          "Student"
+        ],
+        "operationId": "startSupervisedInterview",
+        "summary": "Continue on the teacher's device, revoking the student code or separate session.",
+        "description": "The response includes all answers saved before the handoff.\n\nAllowed in state `interview`.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/student/assessment": {
       "get": {
         "tags": [
@@ -1408,7 +1544,14 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`student_session_active`: The interview has an active student session on another device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/RequestEntityTooLarge"
@@ -1485,7 +1628,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.\n\n`unanswered_questions`: `confirmSkipped` is false while questions have no answer; nothing changed.",
+            "description": "`invalid_state`: The assessment's state does not allow the request.\n\n`stale_revision`: The request's `revision` is not the stored one; nothing changed.\n\n`unanswered_questions`: `confirmSkipped` is false while questions have no answer; nothing changed.\n\n`student_session_active`: The interview has an active student session on another device.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2786,6 +2929,26 @@
       },
       "StudentAnswersExist": {
         "description": "`student_answers_exist`: The interview contains saved student answers.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "StudentSessionActive": {
+        "description": "`student_session_active`: The interview has an active student session on another device.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "CopyIdInUse": {
+        "description": "`copy_id_in_use`: The copy UUID already names a different assessment.",
         "content": {
           "application/json": {
             "schema": {

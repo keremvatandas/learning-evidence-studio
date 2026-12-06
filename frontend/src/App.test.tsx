@@ -12,6 +12,7 @@ import {
   getReport,
   getSession,
   saveAnswer,
+  startSupervisedInterview,
   type Answer,
 } from './api'
 import {
@@ -44,6 +45,7 @@ vi.mock('./api', async (importOriginal) => ({
   saveAnswer: vi.fn(),
   completeInterview: vi.fn(),
   getReport: vi.fn(),
+  startSupervisedInterview: vi.fn(),
 }))
 
 const CONFLICT_NOTICE =
@@ -182,12 +184,18 @@ describe('App', () => {
       screen.getByRole('link', { name: 'Your assessments' }),
     ).toBeInTheDocument()
 
+    vi.mocked(startSupervisedInterview).mockResolvedValue(
+      makeAssessment({ state: 'interview', revision: 2, questions }),
+    )
     await user.click(
       screen.getByRole('button', { name: 'Start interview on this device' }),
     )
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Assessment interview' }),
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Assessment interview',
+      }),
     ).toHaveFocus()
     expect(screen.getByText('Student')).toBeInTheDocument()
     const order = [createAssessment, draftQuestions, approveQuestions].map(

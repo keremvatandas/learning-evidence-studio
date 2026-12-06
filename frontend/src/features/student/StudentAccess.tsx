@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import { createStudentCode } from '../../api'
+import {
+  createStudentCode,
+  startSupervisedInterview,
+  type Assessment,
+} from '../../api'
 import { ErrorAlert } from '../../components/ErrorAlert'
 import { ViewHeading } from '../../components/ViewHeading'
 import { useAction } from '../../useAction'
@@ -13,13 +17,20 @@ export function StudentAccess({
   id: string
   hasAnswers: boolean
   onRefresh: () => void
-  onSupervisedInterview: () => void
+  onSupervisedInterview: (assessment: Assessment) => void
 }) {
   const [code, setCode] = useState('')
   const { run, pending, error } = useAction()
 
   function issue() {
     void run(async () => setCode((await createStudentCode(id)).code))
+  }
+
+  function startSupervised() {
+    setCode('')
+    void run(async () =>
+      onSupervisedInterview(await startSupervisedInterview(id)),
+    )
   }
 
   return (
@@ -61,11 +72,15 @@ export function StudentAccess({
           </button>
         </div>
       </div>
+      <p className="meta">
+        Continuing on this device ends separate student access and keeps saved
+        answers.
+      </p>
       <div className="actions">
         <button
           type="button"
           className="button button--secondary"
-          onClick={onSupervisedInterview}
+          onClick={startSupervised}
           disabled={pending}
         >
           {hasAnswers

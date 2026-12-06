@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 import {
+  ApiError,
   copyAssessmentForStudent,
   createStudentCode,
   getAISettings,
@@ -13,6 +14,7 @@ import {
   loginStudent,
   saveAISettings,
   saveStudentAnswer,
+  startSupervisedInterview,
   testAIConnection,
 } from './api'
 import {
@@ -35,12 +37,16 @@ vi.mock('./api', async (importOriginal) => ({
   loginStudent: vi.fn(),
   saveAISettings: vi.fn(),
   saveStudentAnswer: vi.fn(),
+  startSupervisedInterview: vi.fn(),
   testAIConnection: vi.fn(),
 }))
 
 const student = { ...SIGNED_OUT, student: { assessmentId: ASSESSMENT_ID } }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  sessionStorage.clear()
+})
 
 it('offers only sign-in when teacher registration is closed', async () => {
   at('/')
@@ -54,7 +60,7 @@ it('offers only sign-in when teacher registration is closed', async () => {
   expect(screen.queryByText('Create an account')).not.toBeInTheDocument()
 })
 
-it('opens a clean copy for a new student after answers have been saved', async () => {
+it('reuses the copy ID after a lost response and a reload', async () => {
   const copiedId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   at(`/assessments/${ASSESSMENT_ID}`)
   vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
@@ -63,26 +69,30 @@ it('opens a clean copy for a new student after answers have been saved', async (
     state: 'interview',
     questions,
   })
-  vi.mocked(getAssessment)
-    .mockResolvedValueOnce(
-      makeAssessment({
-        state: 'interview',
-        revision: 2,
-        questions,
-        answers: [
-          {
-            questionId: questions[0].id,
-            status: 'answered',
-            text: 'Previous student answer',
-            answeredAt: '2026-12-06T15:00:00Z',
-          },
-        ],
-      }),
+  vi.mocked(getAssessment).mockImplementation(async (id) =>
+    id === copiedId
+      ? copied
+      : makeAssessment({
+          state: 'interview',
+          revision: 2,
+          questions,
+          answers: [
+            {
+              questionId: questions[0].id,
+              status: 'answered',
+              text: 'Previous student answer',
+              answeredAt: '2026-12-06T15:00:00Z',
+            },
+          ],
+        }),
+  )
+  vi.mocked(copyAssessmentForStudent)
+    .mockRejectedValueOnce(
+      new ApiError(0, 'network_error', 'Cannot reach the server.'),
     )
     .mockResolvedValue(copied)
-  vi.mocked(copyAssessmentForStudent).mockResolvedValue(copied)
   const user = userEvent.setup()
-  render(<App />)
+  const page = render(<App />)
 
   const createCode = 'Create student sign-in code'
   await user.click(
@@ -90,9 +100,55 @@ it('opens a clean copy for a new student after answers have been saved', async (
       name: 'New interview for another student',
     }),
   )
-  expect(copyAssessmentForStudent).toHaveBeenCalledWith(ASSESSMENT_ID)
+  await screen.findByRole('alert')
+  const [[sourceId, copyId]] = vi.mocked(copyAssessmentForStudent).mock.calls
+  expect(sourceId).toBe(ASSESSMENT_ID)
+  expect(copyId).toMatch(/^[a-f0-9-]{36}$/)
+  page.unmount()
+  render(<App />)
+  await user.click(
+    await screen.findByRole('button', {
+      name: 'New interview for another student',
+    }),
+  )
+  expect(copyAssessmentForStudent).toHaveBeenNthCalledWith(
+    2,
+    ASSESSMENT_ID,
+    copyId,
+  )
   expect(await screen.findByRole('button', { name: createCode })).toBeVisible()
   expect(location.pathname).toBe(`/assessments/${copiedId}`)
+})
+
+it('loads the latest saved answers before giving the teacher device to the student', async () => {
+  at(`/assessments/${ASSESSMENT_ID}`)
+  vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
+  const assessment = makeAssessment({
+    state: 'interview',
+    revision: 2,
+    questions,
+  })
+  vi.mocked(getAssessment).mockResolvedValue(assessment)
+  vi.mocked(startSupervisedInterview).mockResolvedValue({
+    ...assessment,
+    answers: [
+      {
+        questionId: questions[0].id,
+        status: 'answered',
+        text: 'Saved from the other device.',
+        answeredAt: '2026-12-06T15:00:00Z',
+      },
+    ],
+  })
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(
+    await screen.findByRole('button', {
+      name: 'Start interview on this device',
+    }),
+  )
+  expect(startSupervisedInterview).toHaveBeenCalledWith(ASSESSMENT_ID)
+  expect(await screen.findByText(/Question 2 of/)).toBeVisible()
 })
 
 it('opens teacher controls for an approved assessment and shows the submitted evidence on refresh', async () => {

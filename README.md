@@ -27,7 +27,8 @@ two roles have separate sessions.
 2. In the separate window, select **Student** and enter the printed code.
    It is valid for one use within an hour. Answer or skip the questions and
    select **Finish interview**. For a supervised demo on one device, select
-   **Start interview on this device** in the teacher's window instead.
+   **Start interview on this device** in the teacher's window instead. This
+   ends separate student access and keeps any saved answers.
 3. In the teacher's window, select **Refresh assessment** after a separate
    session, or **Open teacher review** after a supervised handoff. In **Evidence
    report**, select a decision, cite an answer, and save it. A **Follow-up

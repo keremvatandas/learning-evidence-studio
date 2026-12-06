@@ -1,5 +1,6 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
+  ApiError,
   copyAssessmentForStudent,
   type Assessment,
   type AssessmentState,
@@ -52,6 +53,8 @@ export function Workspace({ assessmentId, onCreated }: Props) {
   } | null>(null)
   // The teacher went back from the questions to the setup; they are kept.
   const [editingSetup, setEditingSetup] = useState(false)
+  const [studentSessionActive, setStudentSessionActive] = useState(false)
+  const pendingCopyId = useRef<string | null>(null)
   const copy = useAction()
   const {
     status,
@@ -113,6 +116,49 @@ export function Workspace({ assessmentId, onCreated }: Props) {
     setAssessment((current) => current && { ...current, ...completion })
   }
 
+  async function copyForStudent(id: string) {
+    const path = location.pathname
+    const storageKey = `learning-evidence-studio:pending-copy:${id}`
+    let copyId = pendingCopyId.current
+    try {
+      copyId ??= sessionStorage.getItem(storageKey)
+    } catch {
+      // The in-memory ID still covers retries when browser storage is unavailable.
+    }
+    copyId ??= crypto.randomUUID()
+    pendingCopyId.current = copyId
+    try {
+      sessionStorage.setItem(storageKey, copyId)
+    } catch {
+      // In-memory retries remain safe for this view.
+    }
+    function clearPendingCopy() {
+      pendingCopyId.current = null
+      try {
+        sessionStorage.removeItem(storageKey)
+      } catch {
+        // Storage may be unavailable throughout the request.
+      }
+    }
+    try {
+      const copied = await copyAssessmentForStudent(id, copyId)
+      clearPendingCopy()
+      if (location.pathname === path) navigate(`/assessments/${copied.id}`)
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'copy_id_in_use')
+        clearPendingCopy()
+      throw error
+    }
+  }
+
+  function onInterviewConflict(error: unknown) {
+    if (error instanceof ApiError && error.code === 'student_session_active') {
+      setStudentSessionActive(true)
+      return true
+    }
+    return handleConflict(error)
+  }
+
   const state = assessment?.state ?? 'setup'
   const supervised = entered === 'interview'
   const role: Role = supervised && state !== 'setup' ? 'Student' : 'Teacher'
@@ -171,6 +217,22 @@ export function Workspace({ assessmentId, onCreated }: Props) {
       )
     }
     if (!assessment) return null
+    if (state === 'interview' && supervised && studentSessionActive) {
+      return (
+        <HandoffView
+          heading="Hand the device back to your teacher"
+          action="Open teacher controls"
+          onContinue={() => {
+            setStudentSessionActive(false)
+            enter('setup')
+            refresh()
+          }}
+        >
+          A student session is currently active on another device. Your teacher
+          can continue it here.
+        </HandoffView>
+      )
+    }
     if (state === 'interview') {
       return supervised ? (
         <InterviewView
@@ -182,7 +244,10 @@ export function Workspace({ assessmentId, onCreated }: Props) {
           id={assessment.id}
           hasAnswers={assessment.answers.length > 0}
           onRefresh={refresh}
-          onSupervisedInterview={() => enter('interview')}
+          onSupervisedInterview={transition((current) => {
+            setAssessment(current)
+            enter('interview')
+          })}
         />
       )
     }
@@ -214,13 +279,7 @@ export function Workspace({ assessmentId, onCreated }: Props) {
                 className="button button--secondary"
                 disabled={copy.pending || writing}
                 onClick={() =>
-                  void copy.run(async () => {
-                    const path = location.pathname
-                    const copied = await copyAssessmentForStudent(assessment.id)
-                    if (location.pathname === path) {
-                      navigate(`/assessments/${copied.id}`)
-                    }
-                  })
+                  void copy.run(() => copyForStudent(assessment.id))
                 }
               >
                 {copy.pending
@@ -247,7 +306,13 @@ export function Workspace({ assessmentId, onCreated }: Props) {
           )}
           {copy.error !== null && <ErrorAlert error={copy.error} />}
           {status === 'ready' && (
-            <ActionHostContext value={{ beginWrite, handleConflict, writing }}>
+            <ActionHostContext
+              value={{
+                beginWrite,
+                handleConflict: onInterviewConflict,
+                writing,
+              }}
+            >
               {renderView()}
             </ActionHostContext>
           )}

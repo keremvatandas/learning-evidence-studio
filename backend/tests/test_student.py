@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 from flask import Flask
 from flask.testing import FlaskClient
@@ -138,7 +139,8 @@ def test_fresh_interview_does_not_inherit_the_previous_students_answers(app: Fla
     outsider = app.test_client()
     assert outsider.post(f"{base}/copy", headers=start_session(outsider)).status_code == 404
 
-    response = teacher.post(f"{base}/copy", headers=csrf)
+    copy_url = f"{base}/copies/{uuid4()}"
+    response = teacher.put(copy_url, headers=csrf)
     assert response.status_code == 201
     copied = response.get_json()
     assert copied["id"] != original["id"]
@@ -155,6 +157,18 @@ def test_fresh_interview_does_not_inherit_the_previous_students_answers(app: Fla
     assert result.status_code == 200
     assert second.get("/api/student/assessment").get_json()["answers"] == []
     assert first.get("/api/student/assessment").get_json()["answers"][0] == saved.get_json()
+    second_answer = second.put(
+        f"/api/student/answers/{copied['questions'][0]['id']}",
+        json={"status": "answered", "text": "Second learner evidence."},
+        headers={"X-CSRF-Token": result.get_json()["csrfToken"]},
+    )
+    assert second_answer.status_code == 200
+    replay = teacher.put(copy_url, headers=csrf)
+    assert replay.status_code == 200
+    assert replay.get_json()["id"] == copied["id"]
+    assert replay.get_json()["answers"] == [second_answer.get_json()]
+    listed = teacher.get("/api/assessments").get_json()["assessments"]
+    assert {item["id"] for item in listed} == {original["id"], copied["id"]}
 
 
 def test_unused_code_cannot_open_an_interview_answered_on_the_teachers_device(app: Flask) -> None:
@@ -177,4 +191,37 @@ def test_unused_code_cannot_open_an_interview_answered_on_the_teachers_device(ap
             "/api/auth/student", json={"code": code}, headers=anonymous_csrf(visitor)
         ).status_code
         == 401
+    )
+
+
+def test_supervised_handoff_keeps_saved_answers_and_ends_separate_access(app: Flask) -> None:
+    teacher = app.test_client()
+    csrf = start_session(teacher)
+    assessment = approve_example(teacher, csrf)
+    base = f"/api/assessments/{assessment['id']}"
+    learner = app.test_client()
+    signed_in = learner.post(
+        "/api/auth/student",
+        json={"code": _issue(teacher, csrf, assessment)},
+        headers=anonymous_csrf(learner),
+    )
+    question_id = assessment["questions"][0]["id"]
+    saved = learner.put(
+        f"/api/student/answers/{question_id}",
+        json={"status": "answered", "text": "Saved on the student's device."},
+        headers={"X-CSRF-Token": signed_in.get_json()["csrfToken"]},
+    )
+    assert saved.status_code == 200
+
+    handoff = teacher.post(f"{base}/supervised-interview", headers=csrf)
+    assert handoff.status_code == 200
+    assert handoff.get_json()["answers"] == [saved.get_json()]
+    assert learner.get("/api/student/assessment").status_code == 401
+    assert (
+        teacher.put(
+            f"{base}/answers/{assessment['questions'][1]['id']}",
+            json={"status": "skipped", "text": ""},
+            headers=csrf,
+        ).status_code
+        == 200
     )

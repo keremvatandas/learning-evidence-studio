@@ -293,8 +293,15 @@ export function testAIConnection(): Promise<void> {
   })
 }
 
-export function copyAssessmentForStudent(id: string): Promise<Assessment> {
-  return request(`/assessments/${id}/copy`, { method: 'POST' })
+export function copyAssessmentForStudent(
+  id: string,
+  copyId: string,
+): Promise<Assessment> {
+  return request(`/assessments/${id}/copies/${copyId}`, { method: 'PUT' })
+}
+
+export function startSupervisedInterview(id: string): Promise<Assessment> {
+  return request(`/assessments/${id}/supervised-interview`, { method: 'POST' })
 }
 
 export function createStudentCode(

@@ -45,6 +45,7 @@ def test_existing_v2_assessments_survive_additive_upgrades(tmp_path: Path) -> No
     cookie = original.get_cookie("studio_session")
     assert cookie is not None
     with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DROP TABLE assessment_copy")
         conn.execute("DROP TABLE student_session")
         conn.execute("DROP TABLE student_access")
         conn.execute("DROP TABLE teacher_ai_settings")
@@ -55,6 +56,7 @@ def test_existing_v2_assessments_survive_additive_upgrades(tmp_path: Path) -> No
 
     assert upgraded.get(f"/api/assessments/{saved['id']}").get_json() == saved
     assert {
+        "assessment_copy",
         "student_session",
         "student_access",
         "teacher_ai_settings",

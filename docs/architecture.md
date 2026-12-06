@@ -108,6 +108,7 @@ that.
 erDiagram
   teacher |o--o{ session : "signs in with"
   teacher ||--o{ assessment : owns
+  assessment ||--o| assessment_copy : tracks
   teacher ||--o| teacher_ai_settings : configures
   assessment ||--o| student_access : opens
   student_access ||--o| student_session : authorizes
@@ -225,11 +226,13 @@ configuration with a synthetic assignment under the same provider limits.
 
 **Student scope.** A code is stored as a hash and consumed within a write
 transaction. The new session has no teacher id and names one assessment.
-Student answer and completion endpoints resolve the assessment from that
-session. Issuing and claiming codes are allowed only before the first answer
-or skip is saved. Reissuing a code revokes the existing student session.
-Teachers can copy the assignment into an independent assessment for another
-student.
+Student writes lock the assessment before checking the session binding.
+Code issuance and supervised handoff use the same lock when revoking that
+binding. Issuing and claiming codes are allowed only before the first answer
+or skip is saved. A supervised handoff revokes separate access and returns
+the saved answers. The teacher can copy the assignment into an independent
+assessment by supplying a copy UUID. The stored source relationship lets a
+retry return that copy without resetting its progress.
 
 **Headers** on every response (the Swagger UI routes set their own
 `Content-Security-Policy`, see [Testing and delivery](#testing-and-delivery)):

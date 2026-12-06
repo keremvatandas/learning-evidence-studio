@@ -42,6 +42,11 @@ ERRORS: dict[str, tuple[int, str]] = {
     "invalid_student_code": (401, "The student sign-in code is invalid, expired or already used."),
     "registration_closed": (403, "Teacher registration is limited to administrators."),
     "student_answers_exist": (409, "The interview contains saved student answers."),
+    "student_session_active": (
+        409,
+        "The interview has an active student session on another device.",
+    ),
+    "copy_id_in_use": (409, "The copy UUID already names a different assessment."),
     "ai_auth_failed": (503, "The provider refused the configured credentials."),
     "ai_quota_exceeded": (503, "The provider refused the request due to quota or billing."),
     "ai_model_unavailable": (503, "The provider rejected the model request."),

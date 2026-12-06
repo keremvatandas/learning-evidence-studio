@@ -51,10 +51,16 @@ session and use the same Web Lock for session loads and account changes.
   checks the same condition, consumes the code, rotates the session and
   returns `student.assessmentId`. Student requests use `/api/student` and
   operate only on that assessment. The teacher endpoints require a teacher
-  session. `POST /api/assessments/{assessmentId}/copy` creates a separate
-  assessment with the same assignment and goals. Previously approved questions
-  carry over when they meet the current approval rules. The copy starts with
-  empty answers, decisions and student access.
+  session. `POST /api/assessments/{assessmentId}/supervised-interview` revokes
+  the separate student access and returns the assessment with its saved
+  answers. While a separate student session is active, writes from the
+  teacher's interview endpoints return `409 student_session_active`.
+- **Copy for another student.** Use
+  `PUT /api/assessments/{assessmentId}/copies/{copyId}` with a new UUID. It
+  returns `201` on creation and `200` with the current copy when retried with
+  the same UUID. The copy starts with the same assignment and goals, eligible
+  questions, and empty answers, decisions and student access. The earlier
+  `POST /api/assessments/{assessmentId}/copy` allocates a fresh ID on every call.
 - **Teacher settings.** `GET /api/teacher/settings/ai` returns the provider,
   model and configuration source. `PUT` accepts an API key to configure a
   provider. Omit the key to keep the current key for the same provider.

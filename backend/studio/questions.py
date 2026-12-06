@@ -14,6 +14,7 @@ from studio.assessments import (
     list_questions,
     load_assessment,
 )
+from studio.errors import ApiError
 from studio.examples import example_drafts
 from studio.lifecycle import TRANSITIONS, Action
 from studio.rules import REQUIRED_FACTORS, Draft, line_count, validate_question_set
@@ -27,7 +28,7 @@ from studio.schemas import (
     InterviewIn,
     InterviewOut,
 )
-from studio.tables import goal, question, question_difficulty
+from studio.tables import assessment_copy, goal, question, question_difficulty
 
 
 @dataclass(frozen=True)
@@ -104,13 +105,16 @@ def approve_questions(
     )
 
 
-def copy_for_student(conn: Connection, teacher_id: UUID, original_id: UUID) -> AssessmentOut:
+def copy_for_student(
+    conn: Connection, teacher_id: UUID, original_id: UUID, copy_id: UUID
+) -> tuple[AssessmentOut, bool]:
     """Copy the assignment and eligible questions, with fresh IDs and no learner data."""
+    load_assessment(conn, teacher_id, original_id, Action.READ, lock=True)
     original = get_assessment(conn, teacher_id, original_id)
-    copied, _ = create_assessment(
+    copied, created = create_assessment(
         conn,
         teacher_id,
-        uuid4(),
+        copy_id,
         AssessmentIn(
             title=original.title,
             source_filename=original.source_filename,
@@ -118,8 +122,16 @@ def copy_for_student(conn: Connection, teacher_id: UUID, original_id: UUID) -> A
             goals=[GoalIn(text=item.text) for item in original.goals],
         ),
     )
+    if not created:
+        source_id = conn.execute(
+            select(assessment_copy.c.source_id).where(assessment_copy.c.assessment_id == copy_id)
+        ).scalar_one_or_none()
+        if source_id != original_id:
+            raise ApiError(409, "copy_id_in_use", "This copy ID belongs to another assessment.")
+        return copied, False
+    conn.execute(insert(assessment_copy).values(assessment_id=copy_id, source_id=original_id))
     if not set(REQUIRED_FACTORS).issubset(item.factor for item in original.questions):
-        return copied
+        return copied, True
     goal_map = {old.id: new.id for old, new in zip(original.goals, copied.goals, strict=True)}
     drafts = [
         DraftQuestion(
@@ -135,4 +147,4 @@ def copy_for_student(conn: Connection, teacher_id: UUID, original_id: UUID) -> A
     approve_questions(
         conn, teacher_id, copied.id, InterviewIn(revision=copied.revision, questions=drafts)
     )
-    return get_assessment(conn, teacher_id, copied.id)
+    return get_assessment(conn, teacher_id, copied.id), True
