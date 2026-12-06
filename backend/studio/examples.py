@@ -26,21 +26,28 @@ QUESTIONS = (
 )
 
 
-def matches_example(
-    title: str, source_filename: str, source_text: str, goal_texts: Sequence[str]
-) -> bool:
-    """Tell whether an assessment is exactly the canonical example (line endings aside)."""
-    return (
-        title == TITLE
-        and source_filename == SOURCE_FILENAME
-        and normalize_newlines(source_text) == SOURCE_TEXT
-        and tuple(goal_texts) == GOAL_TEXTS
-    )
+def example_drafts(
+    title: str,
+    source_filename: str,
+    source_text: str,
+    goals: Sequence[tuple[UUID, str]],
+) -> list[Draft]:
+    """Return the example questions that still fit an assessment's package.
 
-
-def example_drafts(goal_ids: Sequence[UUID]) -> list[Draft]:
-    """Return the example questions mapped to `goal_ids` (in goal position order)."""
+    The list is empty unless the title, file name and source text (line endings aside) are
+    the example's: the questions point at its lines. Then each example goal's questions go
+    to the first goal (id, text) with its exact text, so a goal added or changed, or a later
+    goal repeating that text, gets none.
+    """
+    package = (title, source_filename, normalize_newlines(source_text))
+    if package != (TITLE, SOURCE_FILENAME, SOURCE_TEXT):
+        return []
+    ids: dict[int, UUID] = {}
+    for goal_id, text in goals:
+        if text in GOAL_TEXTS:
+            ids.setdefault(GOAL_TEXTS.index(text) + 1, goal_id)
     return [
-        Draft(goal_ids[position - 1], factor, prompt, start, end)
+        Draft(ids[position], factor, prompt, start, end)
         for position, factor, prompt, start, end in QUESTIONS
+        if position in ids
     ]

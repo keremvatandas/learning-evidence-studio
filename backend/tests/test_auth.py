@@ -12,7 +12,7 @@ from studio.db import read_transaction, write_transaction
 from studio.tables import session as session_table
 from studio.tables import teacher
 from studio.throttle import THROTTLE_KEY, LoginThrottle
-from tests.conftest import TEACHER_PASSWORD, anonymous_csrf, register
+from tests.conftest import TEACHER_PASSWORD, anonymous_csrf, register, review_example
 
 WRONG = {"code": "invalid_credentials", "message": "Email or password is incorrect."}
 
@@ -160,6 +160,26 @@ def test_a_wrong_password_and_an_unknown_email_get_one_answer(
     assert len(checked) == 1  # an unknown email is checked against a hash too
     assert "wrong password" not in response.get_data(as_text=True)
     assert client.get("/api/session").get_json()["teacher"] is None
+
+
+def test_session_and_assessment_data_are_not_cacheable(client: FlaskClient) -> None:
+    sign_in = client.post(
+        "/api/auth/register",
+        json={"email": "ada@example.com", "password": TEACHER_PASSWORD},
+        headers=anonymous_csrf(client),
+    )
+    assert sign_in.status_code == 201 and sign_in.cache_control.no_store
+    csrf = {"X-CSRF-Token": sign_in.get_json()["csrfToken"]}
+    assessment = review_example(client, csrf)
+    url = f"/api/assessments/{assessment['id']}"
+
+    for path in ("/api/session", "/api/assessments", url, f"{url}/report"):
+        response = client.get(path)
+        assert response.status_code == 200 and response.cache_control.no_store
+
+    assert client.post("/api/auth/logout", headers=csrf).status_code == 204
+    denied = client.get(url)
+    assert denied.status_code == 401 and denied.cache_control.no_store
 
 
 def test_a_password_reset_during_sign_in_refuses_the_old_password(

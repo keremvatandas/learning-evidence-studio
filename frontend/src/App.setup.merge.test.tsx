@@ -8,11 +8,17 @@ import {
   draftQuestions,
   getAssessment,
   getSession,
-  listAssessments,
+  getDashboard,
   saveSetup,
   type Assessment,
 } from './api'
-import { ASSESSMENT_ID, drafts, example, makeAssessment } from './test/fixtures'
+import {
+  ASSESSMENT_ID,
+  drafts,
+  example,
+  makeAssessment,
+  TEACHER,
+} from './test/fixtures'
 import { navigate } from './router'
 import { freshSession, loadApplied, sessionIn } from './test/session'
 import { editTitle, offline, offlineDrafts, review } from './test/setup'
@@ -25,7 +31,7 @@ vi.mock('./api', async (importOriginal) => ({
   createAssessment: vi.fn(),
   saveSetup: vi.fn(),
   draftQuestions: vi.fn(),
-  listAssessments: vi.fn(),
+  getDashboard: vi.fn(),
 }))
 
 const CONFLICT_NOTICE =
@@ -415,7 +421,7 @@ describe('App when a replayed create on the new address conflicts', () => {
     vi.mocked(createAssessment)
       .mockRejectedValueOnce(offline())
       .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue({ teacher: TEACHER, items: [] })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
     render(<App />)

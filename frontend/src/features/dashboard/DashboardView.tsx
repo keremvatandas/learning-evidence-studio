@@ -3,12 +3,12 @@ import { flushSync } from 'react-dom'
 import {
   ApiError,
   deleteAssessment,
+  getDashboard,
   getSession,
-  listAssessments,
   logout,
   type AssessmentState,
   type AssessmentSummary,
-  type Teacher,
+  type Dashboard,
 } from '../../api'
 import { AppHeader } from '../../components/AppHeader'
 import { ErrorAlert } from '../../components/ErrorAlert'
@@ -40,28 +40,15 @@ export function deletePrompt(summary: AssessmentSummary): string {
   return `Delete “${summary.title}”? This also deletes its ${lost}. You cannot undo this.`
 }
 
-interface Loaded {
-  teacher: Teacher
-  items: AssessmentSummary[]
-}
-
-/** The signed-in teacher with their assessments; null when nobody is signed in. */
-async function load(): Promise<Loaded | null> {
-  const session = await getSession()
-  if (!session.teacher) return null
-  return { teacher: session.teacher, items: await listAssessments() }
-}
-
 /** "Your assessments": open one, start a new one, delete one, sign out. */
 export function DashboardView() {
-  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [loaded, setLoaded] = useState<Dashboard | null>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
   const [notice, setNotice] = useState('')
   const { run, pending, error } = useAction()
 
-  /** Shows what load() found; nobody signed in goes to sign in. */
-  function show(result: Loaded | null) {
+  function show(result: Dashboard | null) {
     if (result === null) {
       navigate('/login', { replace: true, force: true })
       return
@@ -72,7 +59,7 @@ export function DashboardView() {
 
   useEffect(() => {
     let active = true
-    load().then(
+    getDashboard().then(
       (result) => {
         if (active) show(result)
       },
@@ -96,7 +83,7 @@ export function DashboardView() {
         if (caught instanceof ApiError && caught.code === 'csrf_failed') {
           // Signed in or out elsewhere: show what this session holds now,
           // inside the action so nothing else runs on the stale list.
-          show(await load())
+          show(await getDashboard())
           return
         }
         // 404: another tab deleted it already, which is what was asked for.
@@ -118,6 +105,7 @@ export function DashboardView() {
   }
 
   function signOut() {
+    const teacherId = loaded?.teacher.id
     void run(async () => {
       try {
         await logout()
@@ -125,9 +113,14 @@ export function DashboardView() {
         if (!(caught instanceof ApiError && caught.code === 'csrf_failed')) {
           throw caught
         }
-        // Another tab replaced the session: end the current one with its own
-        // token, unless nobody is signed in any more.
-        if ((await getSession()).teacher) await logout()
+        const { teacher } = await getSession()
+        if (teacher && teacher.id !== teacherId) {
+          setLoaded(null)
+          setNotice('The account changed in another tab.')
+          reload()
+          return
+        }
+        if (teacher) await logout()
       }
       navigate('/login', { replace: true })
     })

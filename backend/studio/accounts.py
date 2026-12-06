@@ -63,7 +63,7 @@ def verify_password(conn: Connection, email: str, password: str) -> tuple[UUID, 
 def confirm_password_hash(conn: Connection, teacher_id: UUID, checked: str) -> None:
     """Refuse a sign-in whose password was reset since `verify_password` checked it."""
     current = conn.execute(
-        select(teacher.c.password_hash).where(teacher.c.id == teacher_id)
+        select(teacher.c.password_hash).where(teacher.c.id == teacher_id).with_for_update()
     ).scalar_one_or_none()
     if current != checked:
         raise _invalid_credentials()

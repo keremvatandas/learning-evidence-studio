@@ -1,10 +1,13 @@
 """HTTP handlers: parse, run one read or write transaction, serialize."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from flask import Blueprint, Response, current_app, g, request
 from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import Connection
 
 from studio import accounts, assessments, examples, interview, questions, report
 from studio.db import read_transaction, write_transaction
@@ -63,6 +66,12 @@ def _load_session() -> None:
         raise csrf_failed()
 
 
+@api.after_request
+def _prevent_caching(response: Response) -> Response:
+    response.cache_control.no_store = True
+    return response
+
+
 def _current_session() -> Session | None:
     current: Session | None = g.studio_session
     return current
@@ -82,6 +91,17 @@ def _session_id() -> str:
     if current is None:
         raise csrf_failed()
     return current.id
+
+
+@contextmanager
+def _assessment_action(*, write: bool = True) -> Iterator[Connection]:
+    with write_transaction() if write else read_transaction() as conn:
+        # Body validation runs after the first CSRF check. Recheck in the action's
+        # transaction in case sign-out or a password reset committed in between.
+        current = load_session(conn, request.cookies.get(COOKIE_NAME), lock=write)
+        if current != _current_session():
+            raise csrf_failed()
+        yield conn
 
 
 def _parse[M: BaseModel](model: type[M]) -> M:
@@ -277,7 +297,7 @@ def delete_assessment(assessment_id: UUID) -> ResponseReturnValue:
     delete does too.
     """
     teacher_id = _teacher_id()
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         assessments.delete_assessment(conn, teacher_id, assessment_id)
     return Response(status=204)
 
@@ -299,7 +319,7 @@ def put_assessment(assessment_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(AssessmentIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         result, created = assessments.create_assessment(conn, teacher_id, assessment_id, data)
     return _json(result, 201 if created else 200)
 
@@ -333,7 +353,7 @@ def put_setup(assessment_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(SetupIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         return _json(assessments.edit_setup(conn, teacher_id, assessment_id, data))
 
 
@@ -348,15 +368,16 @@ def put_setup(assessment_id: UUID) -> ResponseReturnValue:
 def post_drafts(assessment_id: UUID) -> ResponseReturnValue:
     """Propose questions without storing them.
 
-    The mode is `offline` only when the title, file name and goal texts (in order) equal
-    the example's, and the source text does after CRLF and CR are turned into LF;
-    `questions` then holds the example's three questions for this assessment's goals.
-    Otherwise the mode is `manual` with no questions: there is no live question
-    generation, so the client writes them.
+    The example's questions fit only its title, file name and source text (after CRLF
+    and CR are turned into LF). Then the first goal with each of the example's goal texts
+    gets that goal's questions, so a goal added or changed, or a later one repeating a
+    text, gets none; the mode is `offline` when at least one question fits. Otherwise
+    the mode is `manual` with no questions: there is no live question generation, so the
+    client writes them.
     """
     teacher_id = _teacher_id()
     data = _parse(DraftsIn)
-    with read_transaction() as conn:
+    with _assessment_action(write=False) as conn:
         return _json(questions.draft_questions(conn, teacher_id, assessment_id, data))
 
 
@@ -382,7 +403,7 @@ def put_interview(assessment_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(InterviewIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         return _json(questions.approve_questions(conn, teacher_id, assessment_id, data))
 
 
@@ -397,7 +418,7 @@ def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(AnswerIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         return _json(interview.save_answer(conn, teacher_id, assessment_id, question_id, data))
 
 
@@ -418,7 +439,7 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(CompletionIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         return _json(interview.complete_interview(conn, teacher_id, assessment_id, data))
 
 
@@ -453,5 +474,5 @@ def put_review(assessment_id: UUID, goal_id: UUID) -> ResponseReturnValue:
     """
     teacher_id = _teacher_id()
     data = _parse(ReviewIn)
-    with write_transaction() as conn:
+    with _assessment_action() as conn:
         return _json(report.save_review(conn, teacher_id, assessment_id, goal_id, data))

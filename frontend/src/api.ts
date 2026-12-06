@@ -214,22 +214,17 @@ async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   return navigator.locks.request(SESSION_LOCK, task)
 }
 
-function loadSession(): Promise<Session> {
-  return withSessionLock(() =>
-    request<Session>('/session', { cache: 'no-store' }),
-  )
+export function getSession(): Promise<Session> {
+  pendingSession ??= withSessionLock(readSession).finally(() => {
+    pendingSession = null
+  })
+  return pendingSession
 }
 
-export function getSession(): Promise<Session> {
-  pendingSession ??= loadSession()
-    .then((session) => {
-      csrfToken = session.csrfToken
-      return session
-    })
-    .finally(() => {
-      pendingSession = null
-    })
-  return pendingSession
+async function readSession(): Promise<Session> {
+  const session = await request<Session>('/session', { cache: 'no-store' })
+  csrfToken = session.csrfToken
+  return session
 }
 
 /** Sign in; the server replaces the session, so its new token is kept. */
@@ -247,24 +242,43 @@ async function signIn(
   email: string,
   password: string,
 ): Promise<Session> {
-  const session = await withSessionLock(() =>
-    write<Session>(path, 'POST', { email, password }),
-  )
-  csrfToken = session.csrfToken
-  return session
+  return withSessionLock(async () => {
+    const session = await write<Session>(path, 'POST', { email, password })
+    csrfToken = session.csrfToken
+    return session
+  })
 }
 
 /** Sign out; the next getSession() starts an anonymous session. */
-export async function logout(): Promise<void> {
-  await request<void>('/auth/logout', { method: 'POST' })
-  csrfToken = null
+export function logout(): Promise<void> {
+  return withSessionLock(async () => {
+    await request<void>('/auth/logout', { method: 'POST' })
+    csrfToken = null
+  })
 }
 
-export async function listAssessments(): Promise<AssessmentSummary[]> {
-  const body = await request<{ assessments: AssessmentSummary[] }>(
-    '/assessments',
-  )
-  return body.assessments
+export interface Dashboard {
+  teacher: Teacher
+  items: AssessmentSummary[]
+}
+
+/** Load the dashboard with a single browser session across both requests. */
+export function getDashboard(): Promise<Dashboard | null> {
+  return withSessionLock(async () => {
+    const { teacher } = await readSession()
+    if (!teacher) return null
+    try {
+      const { assessments } = await request<{
+        assessments: AssessmentSummary[]
+      }>('/assessments')
+      return { teacher, items: assessments }
+    } catch (caught) {
+      // The server can invalidate the session independently of the browser.
+      if (caught instanceof ApiError && caught.code === 'not_signed_in')
+        return null
+      throw caught
+    }
+  })
 }
 
 /** Deletes the assessment and everything in it; a second delete answers 404. */
@@ -355,7 +369,7 @@ export function saveReview(
 /**
  * No request may hang: a pending load keeps the page busy, a pending
  * write keeps its form locked, and the session load holds a lock every tab
- * waits on. Every write is safe to retry after a lost response.
+ * waits on.
  */
 const REQUEST_TIMEOUT_MS = 15_000
 

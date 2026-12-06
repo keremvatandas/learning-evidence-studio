@@ -17,7 +17,14 @@ from studio import assessments, routes, rules
 from studio.app import create_app
 from studio.db import write_transaction
 from studio.session import delete_session
-from tests.conftest import approve_example, create_example, review_example, start_session
+from tests.conftest import (
+    TEACHER_PASSWORD,
+    anonymous_csrf,
+    approve_example,
+    create_example,
+    review_example,
+    start_session,
+)
 
 FIRST = "first-request"
 
@@ -262,6 +269,36 @@ def test_second_logout_does_not_expire_the_next_session_cookie(
     assert response.status_code == 403
     assert response.get_json()["code"] == "csrf_failed"
     assert "Set-Cookie" not in response.headers
+
+
+def test_assessment_edit_cannot_commit_after_logout(
+    app: Flask, client: FlaskClient, csrf: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = create_example(client, csrf)
+    url = f"/api/assessments/{created['id']}"
+    example = client.get("/api/example").get_json()
+    email = client.get("/api/session").get_json()["teacher"]["email"]
+    observer = same_device(app, client)
+    pause = Pause()
+    monkeypatch.setattr(routes, "_parse", pause.before(routes._parse))
+
+    edit, logout = race(
+        pause,
+        lambda: client.put(
+            f"{url}/setup", json={**example, "title": "Late edit", "revision": 1}, headers=csrf
+        ),
+        lambda: observer.post("/api/auth/logout", headers=csrf),
+    )
+
+    assert logout.status_code == 204
+    assert (edit.status_code, edit.get_json()["code"]) == (403, "csrf_failed")
+    signed_in = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": TEACHER_PASSWORD},
+        headers=anonymous_csrf(client),
+    )
+    assert signed_in.status_code == 200
+    assert client.get(url).get_json() == created
 
 
 def test_create_that_loses_a_race_to_the_unique_constraint(

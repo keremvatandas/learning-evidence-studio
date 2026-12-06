@@ -19,16 +19,15 @@ description and docstring and from the pydantic models. Read it as:
 `make openapi` rewrites the committed copy; a backend test fails when it
 differs from what the code produces. The version is 3.0 because the Swagger
 UI that `swagger-ui-bundle` ships (4.15.5) does not read 3.1. Operations are
-grouped by step: Session, Setup, Interview, Report, and Service for health
-and the document itself.
+grouped into Session, Assessments, Setup, Interview, Report and Service.
 
 **Trying a write in Swagger UI.** Run `GET /session`, copy `csrfToken` from
-the response, press **Authorize** and paste it into `csrfToken`. Leave
-`sessionCookie` empty: on the same origin the browser sends the real cookie
-itself. Swagger UI on the same origin shares the session with the app's UI
-in that browser, so a write there changes what the app shows, and
-`DELETE /session` is Start over for both. Its `GET /session` takes the same
-Web Lock as the app, so the two never start two sessions at once.
+the response and paste it into `csrfToken` under **Authorize**. Leave
+`sessionCookie` blank. The browser sends the cookie automatically. If
+`teacher` is `null`, run `POST /auth/register` or `POST /auth/login`. Replace
+the value under **Authorize** with the new `csrfToken` from that response
+before making assessment requests. Swagger UI and the app share the browser
+session and use the same Web Lock for session loads and account changes.
 
 ## Conventions
 
@@ -38,11 +37,14 @@ Web Lock as the app, so the two never start two sessions at once.
   camelCase. Request bodies are strict: no type coercion (`"1"` is not a
   number) and unknown fields are rejected. Timestamps are ISO 8601 UTC.
 - **Session.** `GET /api/session` creates an anonymous session on the first
-  visit and sets the `studio_session` cookie; send it with every request.
-  Its body carries `csrfToken`, which stays the same for the session.
+  visit and sets the `studio_session` cookie. It returns `csrfToken` and
+  `teacher`. `teacher` is `null` before sign-in. Registration and sign-in
+  replace the cookie and CSRF token. Use both replacements in subsequent
+  requests. `POST /api/auth/logout` invalidates the session. Assessments
+  stay with the teacher account. API responses carry `Cache-Control: no-store`.
 - **CSRF.** Every request that matches a route with a method other than GET,
-  HEAD or OPTIONS must send `X-CSRF-Token`; without a session or with a
-  missing or wrong token it answers `403 csrf_failed`.
+  HEAD or OPTIONS must send `X-CSRF-Token`. A missing or wrong token, or a
+  session revoked before an assessment operation begins, returns `403 csrf_failed`.
 - **Revision.** Each assessment has an integer `revision`: 1 after create,
   plus one after a setup edit, approval and completion. Those writes and
   drafting send the revision the client last saw; any other value answers
@@ -51,7 +53,7 @@ Web Lock as the app, so the two never start two sessions at once.
 - **Client ids.** The client creates the assessment with
   `PUT /api/assessments/{assessmentId}` and a random UUID of its choice;
   repeating the request returns the stored assessment. A create with an id
-  another session holds answers `404`, so a guessable id would collide and
+  another teacher holds answers `404`, so a guessable id would collide and
   reveal taken ids. Goal and question ids come from the server.
 - **Size.** A request body may be at most 64 KiB; it is checked where the
   handler reads the body (`413` beyond). GET and DELETE bodies are never
@@ -62,11 +64,13 @@ Web Lock as the app, so the two never start two sessions at once.
 1. Routing: an unknown path or a path id that is not a UUID `404`, a wrong
    method `405`, with or without a token.
 2. CSRF on writes: `403`.
-3. Session: reading the assessment or the report without one answers `404`.
-   (`GET /health`, `/example` and `/openapi.json` need none;
-   `GET /session` creates one.)
+3. Signed-in teacher for `/assessments` operations: `401 not_signed_in`.
+   Registration, sign-in and sign-out require a session for the CSRF check.
+   `GET /health`, `/example` and `/openapi.json` are public.
 4. The body's schema: `413`, `400`, `422`.
-5. Ownership of the assessment: `404`.
+5. Account operations check the sign-in limit (`429`), credentials (`401`)
+   or email uniqueness (`409 email_taken`). Assessment operations that carry
+   CSRF recheck the session (`403`) before checking ownership (`404`).
 6. State: `409 invalid_state`.
 7. Revision, where carried: `409 stale_revision`. For answers and decisions,
    the question or goal instead: `404` if it is not part of the assessment.

@@ -8,11 +8,17 @@ import {
   draftQuestions,
   getAssessment,
   getSession,
-  listAssessments,
+  getDashboard,
   saveSetup,
 } from './api'
 import { LEAVE_PROMPT, navigate } from './router'
-import { ASSESSMENT_ID, drafts, example, makeAssessment } from './test/fixtures'
+import {
+  ASSESSMENT_ID,
+  drafts,
+  example,
+  makeAssessment,
+  TEACHER,
+} from './test/fixtures'
 import {
   at,
   freshSession,
@@ -28,7 +34,7 @@ vi.mock('./api', async (importOriginal) => ({
   getAssessment: vi.fn(),
   createAssessment: vi.fn(),
   draftQuestions: vi.fn(),
-  listAssessments: vi.fn(),
+  getDashboard: vi.fn(),
   saveSetup: vi.fn(),
 }))
 
@@ -44,7 +50,7 @@ describe('App addresses', () => {
   it('opens Your assessments at the root address', async () => {
     at('/')
     vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue({ teacher: TEACHER, items: [] })
 
     render(<App />)
 
@@ -113,7 +119,7 @@ describe('App addresses', () => {
 
   it('goes back to Your assessments from a teacher screen', async () => {
     sessionIn(makeAssessment())
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue({ teacher: TEACHER, items: [] })
     const user = userEvent.setup()
     render(<App />)
 
@@ -159,7 +165,7 @@ describe('App addresses', () => {
       if (!found) throw new ApiError(404, 'not_found', 'Not found.')
       return found
     })
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue({ teacher: TEACHER, items: [] })
     vi.mocked(saveSetup).mockReturnValue(new Promise(() => {}))
     const user = userEvent.setup()
     render(<App />)
@@ -188,7 +194,7 @@ describe('App addresses', () => {
     vi.mocked(getAssessment).mockResolvedValue(
       makeAssessment({ title: 'First' }),
     )
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue({ teacher: TEACHER, items: [] })
     const user = userEvent.setup()
     render(<App />)
     await screen.findByDisplayValue(example.title)

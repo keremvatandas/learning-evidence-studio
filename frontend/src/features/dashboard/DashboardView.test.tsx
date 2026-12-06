@@ -5,18 +5,19 @@ import {
   ApiError,
   deleteAssessment,
   getSession,
-  listAssessments,
+  getDashboard,
   logout,
   type AssessmentSummary,
+  type Dashboard,
 } from '../../api'
-import { ASSESSMENT_ID } from '../../test/fixtures'
+import { ASSESSMENT_ID, TEACHER } from '../../test/fixtures'
 import { at, SIGNED_IN, SIGNED_OUT } from '../../test/session'
 import { DashboardView, deletePrompt } from './DashboardView'
 
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
   getSession: vi.fn(),
-  listAssessments: vi.fn(),
+  getDashboard: vi.fn(),
   deleteAssessment: vi.fn(),
   logout: vi.fn(),
 }))
@@ -46,6 +47,10 @@ function summary(
   }
 }
 
+function dashboard(...items: AssessmentSummary[]): Dashboard {
+  return { teacher: TEACHER, items }
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   at('/assessments')
@@ -64,10 +69,17 @@ async function deleteFirst(user: ReturnType<typeof userEvent.setup>) {
 
 describe('DashboardView', () => {
   it('lists the teacher’s assessments with their step and a link to each', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([
-      summary(),
-      summary({ id: OTHER, title: 'Loops', state: 'setup', questionCount: 0 }),
-    ])
+    vi.mocked(getDashboard).mockResolvedValue(
+      dashboard(
+        summary(),
+        summary({
+          id: OTHER,
+          title: 'Loops',
+          state: 'setup',
+          questionCount: 0,
+        }),
+      ),
+    )
 
     render(<DashboardView />)
 
@@ -90,7 +102,7 @@ describe('DashboardView', () => {
   })
 
   it('says when there are none and opens a new one', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard())
     const user = userEvent.setup()
     render(<DashboardView />)
 
@@ -101,7 +113,7 @@ describe('DashboardView', () => {
   })
 
   it('deletes after a confirmation that names what is lost', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([summary()])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard(summary()))
     vi.mocked(deleteAssessment).mockResolvedValue()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const user = userEvent.setup()
@@ -119,7 +131,7 @@ describe('DashboardView', () => {
   })
 
   it('keeps the assessment when the confirmation is cancelled', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([summary()])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard(summary()))
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     const user = userEvent.setup()
     render(<DashboardView />)
@@ -133,7 +145,7 @@ describe('DashboardView', () => {
   })
 
   it('treats an assessment already deleted elsewhere as deleted', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([summary()])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard(summary()))
     vi.mocked(deleteAssessment).mockRejectedValue(
       new ApiError(404, 'not_found', 'Not found.'),
     )
@@ -148,7 +160,7 @@ describe('DashboardView', () => {
   })
 
   it('shows a failed delete and keeps the assessment', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([summary()])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard(summary()))
     vi.mocked(deleteAssessment).mockRejectedValue(
       new ApiError(0, 'network_error', 'Cannot reach the server.'),
     )
@@ -167,16 +179,15 @@ describe('DashboardView', () => {
   })
 
   it('sends a visitor who is not signed in to sign in', async () => {
-    vi.mocked(getSession).mockResolvedValue(SIGNED_OUT)
+    vi.mocked(getDashboard).mockResolvedValue(null)
 
     render(<DashboardView />)
 
     await waitFor(() => expect(location.pathname).toBe('/login'))
-    expect(listAssessments).not.toHaveBeenCalled()
   })
 
   it('signs out', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard())
     vi.mocked(logout).mockResolvedValue()
     const user = userEvent.setup()
     render(<DashboardView />)
@@ -188,7 +199,7 @@ describe('DashboardView', () => {
   })
 
   it('signs out with the current token after another tab replaced the session', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard())
     vi.mocked(logout).mockRejectedValueOnce(CSRF_FAILED).mockResolvedValueOnce()
     const user = userEvent.setup()
     render(<DashboardView />)
@@ -196,15 +207,13 @@ describe('DashboardView', () => {
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
 
     await waitFor(() => expect(location.pathname).toBe('/login'))
-    expect(getSession).toHaveBeenCalledTimes(2)
+    expect(getSession).toHaveBeenCalledOnce()
     expect(logout).toHaveBeenCalledTimes(2)
   })
 
   it('goes to sign in when another tab already signed out', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([])
-    vi.mocked(getSession)
-      .mockResolvedValueOnce(SIGNED_IN)
-      .mockResolvedValueOnce(SIGNED_OUT)
+    vi.mocked(getDashboard).mockResolvedValue(dashboard())
+    vi.mocked(getSession).mockResolvedValue(SIGNED_OUT)
     vi.mocked(logout).mockRejectedValueOnce(CSRF_FAILED)
     const user = userEvent.setup()
     render(<DashboardView />)
@@ -215,8 +224,28 @@ describe('DashboardView', () => {
     expect(logout).toHaveBeenCalledOnce()
   })
 
+  it('shows the new account when another tab signed in as someone else', async () => {
+    const teacher = { id: OTHER, email: 'grace@example.com' }
+    vi.mocked(getDashboard)
+      .mockResolvedValueOnce(dashboard(summary()))
+      .mockResolvedValueOnce({ teacher, items: [] })
+    vi.mocked(getSession).mockResolvedValue({ csrfToken: 'new', teacher })
+    vi.mocked(logout).mockRejectedValueOnce(CSRF_FAILED)
+    const user = userEvent.setup()
+    render(<DashboardView />)
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+
+    expect(
+      await screen.findByText(/Signed in as grace@example.com/),
+    ).toBeVisible()
+    expect(screen.queryByText('Reservation lookup')).not.toBeInTheDocument()
+    expect(logout).toHaveBeenCalledOnce()
+    expect(location.pathname).toBe('/assessments')
+  })
+
   it('shows a failed sign-out and stays', async () => {
-    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.mocked(getDashboard).mockResolvedValue(dashboard())
     vi.mocked(logout).mockRejectedValue(
       new ApiError(0, 'network_error', 'Cannot reach the server.'),
     )
@@ -234,9 +263,9 @@ describe('DashboardView', () => {
 
   it('keeps actions disabled until the list refreshed after a stale token arrives', async () => {
     const loops = summary({ id: OTHER, title: 'Loops' })
-    let resolveList!: (items: AssessmentSummary[]) => void
-    vi.mocked(listAssessments)
-      .mockResolvedValueOnce([summary(), loops])
+    let resolveList!: (result: Dashboard) => void
+    vi.mocked(getDashboard)
+      .mockResolvedValueOnce(dashboard(summary(), loops))
       .mockReturnValueOnce(
         new Promise((resolve) => {
           resolveList = resolve
@@ -251,10 +280,10 @@ describe('DashboardView', () => {
 
     await deleteFirst(user)
 
-    await waitFor(() => expect(listAssessments).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(getDashboard).toHaveBeenCalledTimes(2))
     expect(screen.getByRole('button', { name: 'Delete Loops' })).toBeDisabled()
 
-    await act(async () => resolveList([summary(), loops]))
+    await act(async () => resolveList(dashboard(summary(), loops)))
     await user.click(screen.getByRole('button', { name: 'Delete Loops' }))
 
     expect(await screen.findByRole('status')).toHaveTextContent(

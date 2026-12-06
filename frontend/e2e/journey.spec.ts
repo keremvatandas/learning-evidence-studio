@@ -260,7 +260,7 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expect(page.getByText('No assessments yet.')).toBeVisible()
 })
 
-test('teacher writes the questions for an edited assignment', async ({
+test('teacher keeps the ready-made questions and writes one for an edited goal', async ({
   page,
 }) => {
   const g1 =
@@ -289,10 +289,15 @@ test('teacher writes the questions for an edited assignment', async ({
   await page.getByRole('textbox', { name: 'G2' }).fill(newGoal)
   await page.getByRole('button', { name: 'Review question drafts' }).click()
 
+  // G1 is still the example's goal, so it keeps its ready-made question.
   await expect(heading(page, 'Review question drafts')).toBeVisible()
-  await expect(page.getByText('Own questions needed')).toBeVisible()
+  await expect(page.getByText('Offline question set')).toBeVisible()
+  const ready = page.getByRole('group', { name: 'Q1' })
+  await expect(ready.getByRole('textbox', { name: 'Question' })).toHaveValue(
+    written[0][2],
+  )
   await expect(
-    page.getByText('Add 3 more questions. G1 and G2 have no question yet.'),
+    page.getByText('Add 2 more questions. G2 has no question yet.'),
   ).toBeVisible()
   const approve = page.getByRole('button', {
     name: 'Approve and start interview',
@@ -303,6 +308,7 @@ test('teacher writes the questions for an edited assignment', async ({
     index,
     [goal, factor, prompt, first, last],
   ] of written.entries()) {
+    if (index === 0) continue
     await page.getByRole('button', { name: 'Add question' }).click()
     const card = page.getByRole('group', { name: `Q${index + 1}` })
     const question = card.getByRole('textbox', { name: 'Question' })

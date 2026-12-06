@@ -9,8 +9,9 @@ generated [reference](api.md#the-reference).
 A React single-page app talks to a Flask JSON API that keeps everything in
 one SQLite file. In the container Flask also serves the built UI, so there is
 one origin; in development Vite serves the UI and proxies `/api` to Flask.
-The server owns the assessment and its state. The browser holds only what is
-being edited and which step the person at the device has entered.
+Each assessment belongs to one teacher account. The server owns the
+assessment state. The browser holds unsaved edits and which step the person
+at the device has entered.
 
 ```mermaid
 flowchart LR
@@ -31,7 +32,7 @@ Approving the question set
 ```mermaid
 sequenceDiagram
   participant QR as QuestionReview
-  participant Shell as App / useSessionLifecycle
+  participant Shell as Workspace / useSessionLifecycle
   participant API as api.ts
   participant R as routes.py
   participant UC as questions.py / assessments.py
@@ -42,10 +43,10 @@ sequenceDiagram
   API->>R: PUT /api/assessments/{assessmentId}/interview
   Note over R,DB: session check: its own read transaction
   R->>DB: _load_session(): BEGIN … COMMIT
-  R->>R: csrf_matches, _parse(InterviewIn)
+  R->>R: csrf_matches, _teacher_id(), _parse(InterviewIn)
   rect rgba(128, 128, 128, 0.15)
     Note over R,DB: business transaction
-    R->>DB: write_transaction(): BEGIN IMMEDIATE
+    R->>DB: BEGIN IMMEDIATE, recheck session
     R->>UC: approve_questions(conn, ...)
     UC->>DB: load_assessment(lock=True)
     UC->>P: require(state, APPROVE)
@@ -63,38 +64,36 @@ sequenceDiagram
 
 For this request, the `_load_session()` hook reads the session in its own
 read transaction, which commits; then it compares the CSRF header; then the
-handler runs. It parses the body, opens one write transaction and hands its
-connection to the use case, which checks ownership and state, then the
-revision, leaves the domain rules to pure modules, and changes the state
-only through a conditional `UPDATE`. Every request routed to a handler in
-`routes.py` gets the same session read first, and a handler opens at most
-one business transaction; use cases never open a top-level one. The rest
-differs between requests: drafting runs in a read transaction, answers and
-decisions carry no revision, and `DELETE /session` reads no body. The client
-never sets the state: the shell merges the response, and the handoff screen
-appears because the server's state now differs from the step the person at
-the device entered.
+handler runs. It requires a signed-in teacher and parses the body. The
+write transaction rechecks the session before the use case checks ownership,
+state, revision and domain rules. The state changes through a conditional
+`UPDATE`. Drafting rechecks the session in a read transaction. Answers and
+decisions carry no revision. The shell merges the server's response and
+shows a handoff when the assessment moves past the step entered on the device.
 
 ## Backend modules
 
 | Module | Responsibility |
 | --- | --- |
 | `app.py` | Application factory: configuration, size limit, security headers, the built UI. |
-| `routes.py` | The fourteen handlers and the session and CSRF hook. |
+| `routes.py` | HTTP handlers and session, CSRF and signed-in checks. |
 | `openapi.py` | The OpenAPI document built from the handlers and models; Swagger UI and its CSP. |
 | `error_handlers.py` | JSON error bodies, including `503 busy`. |
 | `errors.py` | `ApiError`, the expected failure every layer raises. |
-| `db.py` | Engine, SQLite settings, `read_transaction()` and `write_transaction()`. |
+| `db.py` | Engine, SQLite settings, schema version and transaction boundaries. |
 | `tables.py` | Tables in SQLAlchemy Core. |
 | `schemas.py` | Pydantic request and response models. |
-| `session.py` | Anonymous sessions and the CSRF comparison. |
+| `session.py` | Session creation, replacement, revocation and CSRF comparison. |
+| `accounts.py` | Account registration, scrypt password verification and password resets. |
+| `throttle.py` | In-memory failed sign-in limit. |
+| `cli.py` | The operator's `reset-password` command. |
 | `assessments.py`, `questions.py`, `interview.py`, `report.py` | Use cases. |
 | `lifecycle.py` | What each state allows, and the two transitions. |
 | `rules.py` | Domain rules for question sets, answers and decisions. |
-| `examples.py` | The built-in example and its ready-made questions. |
+| `examples.py` | The built-in example and its ready-made questions: they fit only its title, file and source, and go to each goal whose text is unchanged. |
 
 Dependencies run one way: routes call use cases, use cases call the pure
-modules. Only `app.py`, `db.py`, `error_handlers.py`, `openapi.py` and
+modules. Only `app.py`, `cli.py`, `db.py`, `error_handlers.py`, `openapi.py` and
 `routes.py` import Flask. `rules.py`, `lifecycle.py`, `examples.py` and
 `errors.py` import neither Flask nor SQLAlchemy; a test in
 `backend/tests/test_rules.py` imports them in a fresh interpreter to enforce
@@ -104,7 +103,8 @@ that.
 
 ```mermaid
 erDiagram
-  session ||--o| assessment : owns
+  teacher |o--o{ session : "signs in with"
+  teacher ||--o{ assessment : owns
   assessment ||--|{ goal : has
   assessment ||--o{ question : has
   goal ||--o{ question : "asked about"
@@ -114,22 +114,25 @@ erDiagram
   question ||--o{ review_citation : "cited by"
 ```
 
-The assessment id comes from the client. A goal without a `review` row is
-pending. Every foreign key cascades on delete (SQLite's `foreign_keys` is
-switched on), so deleting a session removes everything it owns.
+A session starts anonymously and carries a teacher id after sign-in. The
+client generates the assessment id. A goal without a `review` row is pending.
+Foreign keys cascade, so deleting an assessment removes its goals, questions,
+answers and reviews. Sign-out deletes the session and leaves the assessment
+with the teacher account.
 
 Not stored on the server: question drafts (drafting is read-only), the raw
-session token (only its SHA-256 hash), and the step entered on the device
-(browser local storage). Tables are created at start-up; there are no
-migrations.
+session token (only its SHA-256 hash), the password (only its scrypt hash),
+and the step entered on the device (browser local storage). The app creates
+tables at start-up and records schema version `2`. It refuses to open a
+database with an older or unknown version and leaves it intact.
 
 ## Lifecycle
 
 `lifecycle.py` holds one table of the actions each state allows (`setup`:
 create, read, edit, draft, approve; `interview`: read, answer, complete;
 `review`: read, report, review) and the two transitions: approving moves to
-`interview` and completing to `review`. There is no way back, and Start over
-deletes the assessment in any state. Every assessment use case except create
+`interview` and completing to `review`. The dashboard can delete an
+assessment in any state. Use cases that act on an assessment lifecycle
 loads the assessment through `load_assessment()`, which calls `require()`,
 so an action the state does not allow answers `409 invalid_state`. The
 reference's "Allowed in state" lines are computed from the same table.
@@ -137,8 +140,8 @@ reference's "Allowed in state" lines are computed from the same table.
 The UI derives the step and the role from the state (the student in
 `interview`, the teacher otherwise). A handoff screen shows while the state
 is past `setup` and differs from the step entered on the device; there the
-role band names the person still holding the device and Start over is
-hidden.
+role band names the person still holding the device. The dashboard link
+appears on teacher screens.
 
 ## Consistency and concurrency
 
@@ -160,7 +163,7 @@ write lock is held up front.
 **Idempotent create.** The client generates the id once per setup form and
 creates with `PUT`, so a retry after a lost response returns the stored
 record instead of making a second one. The insert runs in a savepoint: if a
-concurrent create wins the unique constraint, the request is answered as if
+concurrent create wins the primary key, the request is answered as if
 it had come second.
 
 **Answers and decisions** need no revision because each concerns one
@@ -170,10 +173,17 @@ in one transaction, so concurrent decisions never mix.
 
 ## Security model
 
-**Session.** `GET /api/session` creates a session on the first visit. The
-random token goes into the `studio_session` cookie (`HttpOnly`,
-`SameSite=Strict`, no expiry, `Secure` when configured); only its hash is
-stored.
+**Session.** `GET /api/session` creates an anonymous session on the first visit.
+The random token goes into the `studio_session` cookie (`HttpOnly`,
+`SameSite=Strict`, `Secure` when configured). Registration and sign-in replace
+the session with one that carries the teacher and issue new cookie and CSRF
+tokens. Sign-out and password resets revoke session records.
+
+**Accounts.** The app stores email addresses in lowercase. It checks a hash
+for both a wrong password and an unknown email, and returns the same `401`.
+After five failed sign-ins for an email within 15 minutes, the process returns
+`429` for that address until the oldest failure ages out. Registration is
+open and reports email reuse with `409 email_taken`.
 
 **CSRF.** Every request that matches an API route with a method other than
 GET, HEAD or OPTIONS must send the `csrfToken` from the body of
@@ -181,13 +191,10 @@ GET, HEAD or OPTIONS must send the `csrfToken` from the body of
 Routing comes first, so an unknown path or wrong method answers `404` or
 `405` without a token.
 
-**Ownership.** Every read or write of an assessment filters on the caller's
-session, and goals, questions and reviews are reached through it, so a
-foreign id answers `404` like a missing one. Create is the exception: an id
-held by another session answers `404` while a free one is created (or
-answers `409 assessment_exists`), so a create reveals whether an id exists.
-That is acceptable only because ids are random UUIDs that cannot be
-guessed.
+**Ownership.** Assessments belong to the signed-in teacher. Goals, questions
+and reviews are reached through that assessment. A foreign id returns the
+same `404` as a missing id. Create checks id availability and requires a
+random client-generated UUID.
 
 **Input.** Request models reject unknown fields, so a client cannot set a
 `state`; errors never echo the submitted value. Size limits are in
@@ -201,26 +208,28 @@ guessed.
 | `Content-Security-Policy` | `default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` |
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` on the JSON API | `no-store` |
 
 With Compose the container runs as an unprivileged user on a read-only root
 filesystem, with a writable `/data` volume and a tmpfs `/tmp`, without
 capabilities, published on `127.0.0.1` only.
 
-**Not provided.** No accounts or authentication: whoever holds the browser
-has full access, both roles included, and the handoff is a reminder, not
-access control. No rate limits, no expiry, and plain HTTP; HTTPS must be
-terminated in front, with the cookie then marked `Secure`.
+During handoff, whoever holds the device has the signed-in teacher's access.
+The server runs over HTTP by default. For HTTPS deployments, terminate TLS in
+front of the app and mark the session cookie `Secure`.
 
 ## Frontend structure
 
-React with no router and no state library.
+React uses a history API router and component state.
 
 | Piece | Owns | Rule it protects |
 | --- | --- | --- |
-| `api.ts` | Every `fetch`, the CSRF token, a 15-second timeout | Nothing else talks to the server. Session loads are serialised across tabs with a Web Lock, so two first visits cannot create two sessions whose cookie and token disagree. |
-| `useSessionLifecycle` | The assessment, the example, the entered step, the conflict notice, writes in flight, Start over | A `transition()` callback created before the last reload (in place or full) is not applied, and a transition applied while a load is under way makes that load's result stale. A `409` `stale_revision`, `invalid_state` or `assessment_exists` reloads in place, and views that stay mounted keep their unsaved input; `403 csrf_failed` (session reset elsewhere) reloads everything. Start over is disabled while a write or a shell load is pending (`ReportView`'s own load does not count) and after a failed in-place load. |
+| `api.ts` | `fetch`, CSRF token, 15-second timeout per request | A Web Lock serialises session loads, account changes and dashboard loads across tabs. |
+| `useSessionLifecycle` | Assessment, example, entered step, in-flight operations | `409 stale_revision` and `invalid_state` reload in place and preserve unsaved input in views that stay mounted. `403 csrf_failed` reloads the workspace from scratch. |
 | `useAction`, `ActionHostContext` | Pending and error state of user actions | Conflicts go to the shell before a view shows them. Loads do not go through it: the shell's loads live in `useSessionLifecycle`, and `ReportView` loads the report in its own effect with its own retry. |
-| `App.tsx` | The view for the state, question drafts | Drafts apply only to the assessment id and revision they were made for. |
+| `App.tsx`, `router.tsx` | Sign-in, dashboard and workspace addresses | In-app navigation and Back ask before leaving unsaved changes. |
+| `Workspace.tsx` | The view for the assessment state and its question drafts | Drafts apply to one assessment id and revision. Creating an assessment replaces `/assessments/new` with the assessment address. |
+| `features/auth`, `features/dashboard` | Account forms and assessment list | Sign-in stores the new session token. Delete asks first and names what is removed. |
 | `enteredStorage.ts` | The step entered on this device, in local storage | A reload or a new tab shows the handoff again, within the limits the [README](../README.md#how-it-works) lists; every tab of the browser shares one record. |
 | `features/setup`, `mergeSetup.ts` | The setup form and question review | A setup changed elsewhere is merged per field; a field changed differently on both sides waits for the teacher's choice instead of being saved over. |
 | `features/interview`, `features/report` | One question at a time; the report and decisions | Views report results to the shell; they never set the state. |
@@ -270,9 +279,9 @@ needs in the browsers: `img-src data:` for the icons its stylesheet draws as
 `data:` SVG images, and `style-src-attr 'unsafe-inline'` because WebKit
 enforces the policy against the `style` attributes it renders. Inline
 `<style>` and scripts stay blocked; a Playwright test renders the page in
-all three browsers and fails on any policy violation. "Try it out" sends
-`GET /session` under the app's Web Lock, so the docs and the app cannot each
-create a session; a second Playwright test overlaps the two.
+all three browsers and fails on policy violations. "Try it out" sends session
+loads and account changes under the app's Web Lock. A Playwright test overlaps
+session loads from the docs and the app.
 
 ## Decisions and trade-offs
 
@@ -282,7 +291,8 @@ create a session; a second Playwright test overlaps the two.
 | One gunicorn worker with 8 threads | Enough for a supervised single-device session; SQLite serialises writers across processes anyway, so more workers add no write throughput. | No parallelism across CPU cores. |
 | Client-generated ids, `PUT` for create | A retried create cannot make a second assessment. | The client keeps the id and must tell a replay from a change made elsewhere. |
 | Revision only on writes that depend on what the client saw | Setup edits and transitions cannot apply to an outdated picture. | Answers and decisions are last-write-wins between tabs. |
-| No router or state library | The view follows from the server's state and the entered step. | The URL is always `/`; no deep links, and Back does not move between steps. |
+| History API router | Each assessment has an address and navigation shares a leave prompt. | Cancelling Back over unsaved changes restores the current page with a new history entry. |
+| Session replacement on sign-in | The previous token cannot grant access to the teacher account. | Other tabs reload their session after a stale CSRF error. |
 | Question drafts kept in the browser | Nothing is stored that the teacher has not approved. | Edits are lost on a reload before approval (see the README's limits). |
 | OpenAPI 3.0.3, generated from the code | Schemas follow the models and every route needs an `@operation`, so the reference changes with the handlers; the Swagger UI that `swagger-ui-bundle` ships (4.15.5) reads only 3.0. | Pydantic's JSON Schema is rewritten into the 3.0 dialect. Statuses, error codes and the rules JSON Schema cannot express are written by hand next to each handler. Moving to 3.1 means serving Swagger UI 5. |
 
@@ -294,9 +304,9 @@ architectural ones:
 
 - One SQLite file and one process. Code written for other databases
   (`REPEATABLE READ` reads, the create fallback) has never run against one.
-- No schema migrations.
-- Server-side data never expires; it goes only through Start over or by
-  removing the volume.
+- Schema changes require a fresh database. Start-up refuses older schemas.
+- Sessions and assessment data have no automatic expiry.
+- The sign-in limit is scoped to an email and process. Restarting clears it.
 - Session loading needs Web Locks, so a secure context (HTTPS, or
   `localhost` / `127.0.0.1`; not `0.0.0.0` or a LAN address over HTTP). The
   error names the `localhost` address of the same port.

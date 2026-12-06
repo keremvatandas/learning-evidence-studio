@@ -32,8 +32,8 @@ ERRORS: dict[str, tuple[int, str]] = {
     "bad_request": (400, "The body is not valid JSON."),
     "csrf_failed": (
         403,
-        "A write without a live session or the matching `X-CSRF-Token`; also a sign-in or "
-        "sign-out whose session was replaced or deleted meanwhile.",
+        "A write without a live session or the matching `X-CSRF-Token`, or whose "
+        "session was replaced or deleted while the request was in flight.",
     ),
     "invalid_credentials": (
         401,

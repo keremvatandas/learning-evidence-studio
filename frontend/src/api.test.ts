@@ -5,10 +5,10 @@ import {
   completeInterview,
   createAssessment,
   deleteAssessment,
+  getDashboard,
   getExample,
   getHealth,
   getSession,
-  listAssessments,
   login,
   logout,
   register,
@@ -311,11 +311,42 @@ describe('CSRF protection', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('/api/session')
   })
 
-  it('lists the assessments out of their envelope', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ assessments: [{ id: ID }] }))
+  it('finishes reading the dashboard before another tab can sign out', async () => {
+    const teacher = { id: 't', email: 'ada@example.com' }
+    let answer: (response: Response) => void = () => {}
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ csrfToken: 'signed-in', teacher }))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
 
-    await expect(listAssessments()).resolves.toEqual([{ id: ID }])
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/assessments')
+    const dashboard = getDashboard()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    const signingOut = logout()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/session',
+      '/api/assessments',
+    ])
+    answer(jsonResponse({ assessments: [{ id: ID }] }))
+    await expect(dashboard).resolves.toEqual({ teacher, items: [{ id: ID }] })
+    await signingOut
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/auth/logout')
+  })
+
+  it('treats a session revoked while loading the dashboard as signed out', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          csrfToken: 't',
+          teacher: { id: 't', email: 'ada@example.com' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ code: 'not_signed_in', message: 'Sign in.' }, 401),
+      )
+
+    await expect(getDashboard()).resolves.toBeNull()
   })
 })
 

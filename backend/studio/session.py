@@ -41,15 +41,13 @@ def create_session(conn: Connection, teacher_id: UUID | None = None) -> tuple[st
     return token, created
 
 
-def load_session(conn: Connection, token: str | None) -> Session | None:
+def load_session(conn: Connection, token: str | None, *, lock: bool = False) -> Session | None:
     """Return the session for a raw cookie token, or None."""
     if not token:
         return None
-    row = conn.execute(
-        select(session_table.c.id, session_table.c.csrf_token, session_table.c.teacher_id).where(
-            session_table.c.id == _hash(token)
-        )
-    ).first()
+    query = select(session_table.c.id, session_table.c.csrf_token, session_table.c.teacher_id)
+    query = query.where(session_table.c.id == _hash(token))
+    row = conn.execute(query.with_for_update() if lock else query).first()
     if row is None:
         return None
     return Session(id=row.id, csrf_token=row.csrf_token, teacher_id=row.teacher_id)
