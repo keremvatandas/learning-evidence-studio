@@ -91,7 +91,7 @@ the device entered.
 | `assessments.py`, `questions.py`, `interview.py`, `report.py` | Use cases. |
 | `lifecycle.py` | What each state allows, and the two transitions. |
 | `rules.py` | Domain rules for question sets, answers and decisions. |
-| `examples.py` | The built-in example and its ready-made questions. |
+| `examples.py` | The built-in example and its ready-made questions: they fit only its title, file and source, and go to each goal whose text is unchanged. |
 
 Dependencies run one way: routes call use cases, use cases call the pure
 modules. Only `app.py`, `db.py`, `error_handlers.py`, `openapi.py` and

@@ -400,7 +400,7 @@
         ],
         "operationId": "postDrafts",
         "summary": "Propose questions without storing them.",
-        "description": "The mode is `offline` only when the title, file name and goal texts (in order) equal\nthe example's, and the source text does after CRLF and CR are turned into LF;\n`questions` then holds the example's three questions for this assessment's goals.\nOtherwise the mode is `manual` with no questions: there is no live question\ngeneration, so the client writes them.\n\nAllowed in state `setup`.",
+        "description": "The example's questions fit only its title, file name and source text (after CRLF\nand CR are turned into LF). Then the first goal with each of the example's goal texts\ngets that goal's questions, so a goal added or changed, or a later one repeating a\ntext, gets none; the mode is `offline` when at least one question fits. Otherwise\nthe mode is `manual` with no questions: there is no live question generation, so the\nclient writes them.\n\nAllowed in state `setup`.",
         "parameters": [
           {
             "name": "assessmentId",

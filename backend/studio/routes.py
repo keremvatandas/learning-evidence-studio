@@ -233,11 +233,12 @@ def put_setup(assessment_id: UUID) -> ResponseReturnValue:
 def post_drafts(assessment_id: UUID) -> ResponseReturnValue:
     """Propose questions without storing them.
 
-    The mode is `offline` only when the title, file name and goal texts (in order) equal
-    the example's, and the source text does after CRLF and CR are turned into LF;
-    `questions` then holds the example's three questions for this assessment's goals.
-    Otherwise the mode is `manual` with no questions: there is no live question
-    generation, so the client writes them.
+    The example's questions fit only its title, file name and source text (after CRLF
+    and CR are turned into LF). Then the first goal with each of the example's goal texts
+    gets that goal's questions, so a goal added or changed, or a later one repeating a
+    text, gets none; the mode is `offline` when at least one question fits. Otherwise
+    the mode is `manual` with no questions: there is no live question generation, so the
+    client writes them.
     """
     session_id = _session_id()
     data = _parse(DraftsIn)

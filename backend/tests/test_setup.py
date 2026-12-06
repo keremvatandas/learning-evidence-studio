@@ -181,6 +181,24 @@ def test_missing_revision_is_rejected(client: FlaskClient, csrf: dict[str, str])
     }
 
 
+def test_drafts_keep_the_questions_of_goals_left_as_in_the_example(
+    client: FlaskClient, csrf: dict[str, str]
+) -> None:
+    created = create_example(client, csrf)
+    example = client.get("/api/example").get_json()
+    goals = [*example["goals"], {"text": "Explain the status codes."}]
+
+    edited = client.put(
+        _url(created), json={"revision": 1, **example, "goals": goals}, headers=csrf
+    ).get_json()
+    drafts = _drafts(client, csrf, created, 2)
+
+    g1, g2, g3 = (goal["id"] for goal in edited["goals"])
+    assert drafts["mode"] == "offline"
+    assert [q["goalId"] for q in drafts["questions"]] == [g1, g2, g2]
+    assert g3 not in {q["goalId"] for q in drafts["questions"]}
+
+
 def test_drafts_follow_the_edited_content(client: FlaskClient, csrf: dict[str, str]) -> None:
     created = create_example(client, csrf)
     example = client.get("/api/example").get_json()
