@@ -96,7 +96,10 @@ class TeacherAISettings:
                 data[_NONCE_LENGTH + _TAG_LENGTH :],
                 data[_NONCE_LENGTH : _NONCE_LENGTH + _TAG_LENGTH],
             ).decode("ascii")
-        except ValueError, OSError:
+        except (
+            ValueError,
+            OSError,
+        ):
             raise _storage_error() from None
         return QuestionGenerator(row.provider, key, model=row.model, limit=self._limit)
 
@@ -107,7 +110,10 @@ class TeacherAISettings:
             cipher.update(_associated_data(teacher_id, provider))
             encrypted, tag = cipher.encrypt_and_digest(key.encode("ascii"))
             return base64.b64encode(nonce + tag + encrypted).decode("ascii")
-        except ValueError, OSError:
+        except (
+            ValueError,
+            OSError,
+        ):
             raise _storage_error() from None
 
     def _key(self, *, create: bool) -> bytes:

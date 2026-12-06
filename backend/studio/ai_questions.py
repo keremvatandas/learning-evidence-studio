@@ -209,7 +209,14 @@ class QuestionGenerator:
             if error.code == "validation_error":
                 raise unavailable() from None
             raise
-        except HTTPException, OSError, ValueError, KeyError, TypeError, RecursionError:
+        except (
+            HTTPException,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            RecursionError,
+        ):
             # Provider errors and model output can echo submitted data. Share no details.
             raise unavailable() from None
         return DraftsOut(mode="ai", questions=drafts, ai_available=True)
