@@ -12,7 +12,12 @@ describe('StepBar', () => {
       'step',
       null,
     ])
-    expect(steps[1]).toHaveTextContent('02 Assessment interview')
+    // Each step says who acts, so the order of the handoffs reads at a glance.
+    expect(steps.map((step) => step.textContent)).toEqual([
+      '01 Teacher prepares',
+      '02 Student answers',
+      '03 Teacher decides',
+    ])
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })

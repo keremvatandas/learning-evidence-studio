@@ -107,9 +107,17 @@ describe('App', () => {
     expect(document.title).toBe(
       'Set up an assessment · Learning Evidence Studio',
     )
-    expect(currentStep()).toHaveTextContent('Teacher setup')
+    expect(currentStep()).toHaveTextContent('Teacher prepares')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    // The first screen tells the whole way through before anything starts.
+    expect(
+      screen.getByText(/hand the device to the student/, {
+        selector: '.view-lead',
+      }),
+    ).toHaveTextContent(
+      'Check the assignment and the goals, review the questions, hand the device to the student, then decide on each goal from the answers.',
+    )
   })
 
   it('creates, drafts and approves in order, reusing the id on retry', async () => {
@@ -144,7 +152,7 @@ describe('App', () => {
         name: 'Review question drafts',
       }),
     ).toHaveFocus()
-    expect(currentStep()).toHaveTextContent('Teacher setup')
+    expect(currentStep()).toHaveTextContent('Teacher prepares')
     const [first, second] = vi.mocked(createAssessment).mock.calls
     expect(second[0]).toBe(first[0])
     expect(second[1]).toEqual(example)
@@ -161,7 +169,7 @@ describe('App', () => {
         name: 'Hand the device to the student',
       }),
     ).toHaveFocus()
-    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(currentStep()).toHaveTextContent('Student answers')
     // The teacher still holds the device.
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(
@@ -259,7 +267,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', { name: 'Assessment interview' }),
     ).toHaveFocus()
-    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(currentStep()).toHaveTextContent('Student answers')
     expect(screen.getByText('Student')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Start over' }),
@@ -298,7 +306,7 @@ describe('App', () => {
         name: 'Hand the device back to your teacher',
       }),
     ).toHaveFocus()
-    expect(currentStep()).toHaveTextContent('Evidence report')
+    expect(currentStep()).toHaveTextContent('Teacher decides')
     // The student still holds the device.
     expect(screen.getByText('Student')).toBeInTheDocument()
 
@@ -322,7 +330,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
     ).toHaveFocus()
-    expect(currentStep()).toHaveTextContent('Evidence report')
+    expect(currentStep()).toHaveTextContent('Teacher decides')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
     // The report loads after its heading is shown.
@@ -362,7 +370,7 @@ describe('App', () => {
       }),
     ).toBeInTheDocument()
     expect(screen.getByText('Teacher')).toBeInTheDocument()
-    expect(currentStep()).toHaveTextContent('Assessment interview')
+    expect(currentStep()).toHaveTextContent('Student answers')
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(approveQuestions).toHaveBeenCalledOnce()

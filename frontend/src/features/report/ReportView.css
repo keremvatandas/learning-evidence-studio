@@ -11,6 +11,13 @@
   margin: 0;
 }
 
+/* An instruction for the screen; the printed report keeps only the evidence. */
+@media print {
+  .report-guide {
+    display: none;
+  }
+}
+
 .report-columns {
   align-items: start;
 }

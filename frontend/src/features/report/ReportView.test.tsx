@@ -42,6 +42,10 @@ describe('ReportView', () => {
       }),
     ).toBeInTheDocument()
     expect(getReport).toHaveBeenCalledWith(ASSESSMENT_ID)
+    // What the teacher does here, now that the device is back.
+    expect(screen.getByText(/For each goal/)).toHaveTextContent(
+      'For each goal, choose a decision and tick the answers it rests on.',
+    )
   })
 
   it('summarises every goal decision as text', async () => {

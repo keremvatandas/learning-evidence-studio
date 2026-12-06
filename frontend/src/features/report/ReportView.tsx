@@ -60,9 +60,15 @@ export function ReportView({ assessmentId }: { assessmentId: string }) {
       {report && (
         <>
           <div className="report-toolbar">
-            <p className="view-lead">
-              {report.assessment.title} / Teacher review
-            </p>
+            <div>
+              <p className="view-lead">
+                {report.assessment.title} / Teacher review
+              </p>
+              <p className="meta report-guide">
+                For each goal, choose a decision and tick the answers it rests
+                on.
+              </p>
+            </div>
             <button
               type="button"
               className="button button--secondary"
