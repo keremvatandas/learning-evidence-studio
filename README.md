@@ -79,7 +79,10 @@ and review the suggested questions before approving the interview.
 Generation sends the submitted source and learning goals to the configured
 provider. Use synthetic material for the demo. To configure server defaults
 or a compatible endpoint, see [.env.example](.env.example). If you use personal
-keys, back up the `.ai-key` file stored next to the SQLite database.
+keys, back up the key that encrypts them: the database file name plus `.ai-key`
+(with the default and Compose database, `studio.db.ai-key` beside `studio.db`),
+or `.studio-ai-key` in the instance folder for other databases. Setting
+`STUDIO_AI_SETTINGS_ENCRYPTION_KEY` replaces the file.
 
 ## Demo screenshots
 

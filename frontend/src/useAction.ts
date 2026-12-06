@@ -18,10 +18,12 @@ export const ActionHostContext = createContext<ActionHost>({
 
 /**
  * Runs a user action: `pending` while it runs, `error` when it failed in a way
- * the view should show. Conflicts go to the app shell instead.
+ * the view should show. Conflicts go to the app shell instead. The shell passes
+ * `ownHost` for actions it runs itself, outside its own context provider.
  */
-export function useAction() {
-  const host = useContext(ActionHostContext)
+export function useAction(ownHost?: ActionHost) {
+  const contextHost = useContext(ActionHostContext)
+  const host = ownHost ?? contextHost
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
 

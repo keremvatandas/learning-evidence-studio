@@ -55,7 +55,6 @@ export function Workspace({ assessmentId, onCreated }: Props) {
   const [editingSetup, setEditingSetup] = useState(false)
   const [studentSessionActive, setStudentSessionActive] = useState(false)
   const pendingCopyId = useRef<string | null>(null)
-  const copy = useAction()
   const {
     status,
     error,
@@ -158,6 +157,11 @@ export function Workspace({ assessmentId, onCreated }: Props) {
     }
     return handleConflict(error)
   }
+
+  // The views and the header's copy action share one host: writes count as in
+  // flight, and a reset session or conflict reloads instead of failing.
+  const host = { beginWrite, handleConflict: onInterviewConflict, writing }
+  const copy = useAction(host)
 
   const state = assessment?.state ?? 'setup'
   const supervised = entered === 'interview'
@@ -306,15 +310,7 @@ export function Workspace({ assessmentId, onCreated }: Props) {
           )}
           {copy.error !== null && <ErrorAlert error={copy.error} />}
           {status === 'ready' && (
-            <ActionHostContext
-              value={{
-                beginWrite,
-                handleConflict: onInterviewConflict,
-                writing,
-              }}
-            >
-              {renderView()}
-            </ActionHostContext>
+            <ActionHostContext value={host}>{renderView()}</ActionHostContext>
           )}
         </main>
       </div>

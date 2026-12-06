@@ -120,6 +120,45 @@ it('reuses the copy ID after a lost response and a reload', async () => {
   expect(location.pathname).toBe(`/assessments/${copiedId}`)
 })
 
+it('reloads the session after a stale CSRF token and retries the copy with the same ID', async () => {
+  const copiedId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const copied = makeAssessment({ id: copiedId, state: 'interview', questions })
+  at(`/assessments/${ASSESSMENT_ID}`)
+  vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
+  vi.mocked(getAssessment).mockImplementation(async (id) =>
+    id === copiedId
+      ? copied
+      : makeAssessment({ state: 'interview', revision: 2, questions }),
+  )
+  // Another tab signed in again, so the first copy carries an outdated token.
+  vi.mocked(copyAssessmentForStudent)
+    .mockRejectedValueOnce(
+      new ApiError(403, 'csrf_failed', 'Missing or invalid CSRF token.'),
+    )
+    .mockResolvedValue(copied)
+  const user = userEvent.setup()
+  render(<App />)
+  const newInterview = { name: 'New interview for another student' }
+
+  await user.click(await screen.findByRole('button', newInterview))
+  expect(
+    await screen.findByText(
+      'You signed in or out in another tab, so this page now shows the current session.',
+    ),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(getSession).toHaveBeenCalledTimes(2)
+
+  await user.click(await screen.findByRole('button', newInterview))
+  expect(
+    await screen.findByRole('button', { name: 'Create student sign-in code' }),
+  ).toBeVisible()
+  const calls = vi.mocked(copyAssessmentForStudent).mock.calls
+  expect(calls).toHaveLength(2)
+  expect(calls[1]).toEqual(calls[0])
+  expect(location.pathname).toBe(`/assessments/${copiedId}`)
+})
+
 it('loads the latest saved answers before giving the teacher device to the student', async () => {
   at(`/assessments/${ASSESSMENT_ID}`)
   vi.mocked(getSession).mockResolvedValue(SIGNED_IN)
