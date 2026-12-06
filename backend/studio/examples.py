@@ -34,9 +34,10 @@ def example_drafts(
 ) -> list[Draft]:
     """Return the example questions that still fit an assessment's package.
 
-    An empty list unless the title, file name and source text (line endings aside) are the example's:
-    the questions point at its lines. Then each example goal's questions go to the first
-    goal (id, text) with its exact text, so a goal added or changed gets none of its own.
+    The list is empty unless the title, file name and source text (line endings aside) are
+    the example's: the questions point at its lines. Then each example goal's questions go
+    to the first goal (id, text) with its exact text, so a goal added or changed, or a later
+    goal repeating that text, gets none.
     """
     package = (title, source_filename, normalize_newlines(source_text))
     if package != (TITLE, SOURCE_FILENAME, SOURCE_TEXT):
