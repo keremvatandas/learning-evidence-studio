@@ -20,7 +20,7 @@ from studio.schemas import (
     QuestionOut,
     SetupIn,
 )
-from studio.tables import answer, assessment, goal, question, review
+from studio.tables import answer, assessment, goal, question, question_difficulty, review
 
 
 def not_found() -> ApiError:
@@ -77,9 +77,10 @@ def goal_ids(conn: Connection, assessment_id: UUID) -> list[UUID]:
 
 def list_questions(conn: Connection, assessment_id: UUID) -> list[QuestionOut]:
     """Return the assessment's approved questions in position order."""
-    columns = [question.c[name] for name in QuestionOut.model_fields]
+    columns = [question.c[name] for name in QuestionOut.model_fields if name != "difficulty"]
     rows = conn.execute(
-        select(*columns)
+        select(*columns, question_difficulty.c.difficulty)
+        .outerjoin(question_difficulty)
         .where(question.c.assessment_id == assessment_id)
         .order_by(question.c.position)
     ).mappings()

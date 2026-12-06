@@ -4,6 +4,8 @@ import { hasUnsavedChanges } from './useLeaveWarning'
 /** The app's pages. Flask serves index.html at exactly these addresses (app.py). */
 export type Route =
   | { name: 'login' }
+  | { name: 'student' }
+  | { name: 'teacher-settings' }
   | { name: 'assessments' }
   | { name: 'workspace'; id: string | null }
   | { name: 'home' }
@@ -13,9 +15,11 @@ export const LEAVE_PROMPT =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** The page for an address; anything unknown is `home`, which opens the dashboard. */
+/** The page for an address; anything unknown opens sign-in. */
 export function matchRoute(pathname: string): Route {
   if (pathname === '/login') return { name: 'login' }
+  if (pathname === '/student') return { name: 'student' }
+  if (pathname === '/teacher/settings') return { name: 'teacher-settings' }
   if (pathname === '/assessments') return { name: 'assessments' }
   if (pathname === '/assessments/new') return { name: 'workspace', id: null }
   const id = /^\/assessments\/([^/]+)$/.exec(pathname)?.[1]

@@ -20,7 +20,7 @@ from studio.schemas import (
     ReviewIn,
     ReviewOut,
 )
-from studio.tables import answer, goal, question, review, review_citation
+from studio.tables import answer, goal, question, question_difficulty, review, review_citation
 
 PENDING = ReportReview(decision=Decision.PENDING, note="", cited_question_ids=[], decided_at=None)
 
@@ -68,7 +68,14 @@ def get_report(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> Repor
     questions: defaultdict[UUID, list[ReportQuestion]] = defaultdict(list)
     coverage: defaultdict[UUID, list[Coverage]] = defaultdict(list)
     for q in conn.execute(
-        select(question, answer.c.status, answer.c.text, answer.c.answered_at)
+        select(
+            question,
+            question_difficulty.c.difficulty,
+            answer.c.status,
+            answer.c.text,
+            answer.c.answered_at,
+        )
+        .outerjoin(question_difficulty)
         .outerjoin(answer, answer.c.question_id == question.c.id)
         .where(question.c.assessment_id == assessment_id)
         .order_by(question.c.position)
@@ -83,6 +90,7 @@ def get_report(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> Repor
                 prompt=q.prompt,
                 line_start=q.line_start,
                 line_end=q.line_end,
+                difficulty=q.difficulty,
                 answer=ReportAnswer(status=status, text=q.text, answered_at=q.answered_at),
             )
         )

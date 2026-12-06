@@ -1,14 +1,14 @@
 """Tests for the session cookie, CSRF protection and session deletion."""
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from studio.app import create_app
 from studio.db import read_transaction, write_transaction
@@ -53,6 +53,21 @@ def test_existing_session_is_reused(app: Flask, client: FlaskClient) -> None:
     assert second.get_json() == first
     assert "Set-Cookie" not in second.headers
     assert len(_session_rows(app)) == 1
+
+
+@pytest.mark.parametrize(("signed_in", "age"), [(False, 31), (True, 481)])
+def test_expired_sessions_require_a_new_session(
+    app: Flask, client: FlaskClient, signed_in: bool, age: int
+) -> None:
+    csrf = register(client, "ada@example.com") if signed_in else anonymous_csrf(client)
+    with app.app_context(), write_transaction() as conn:
+        conn.execute(
+            update(session_table).values(created_at=datetime.now(UTC) - timedelta(minutes=age))
+        )
+    assert client.post("/api/auth/logout", headers=csrf).status_code == 403
+    new = client.get("/api/session").get_json()
+    assert new["teacher"] is None
+    assert new["csrfToken"] != csrf["X-CSRF-Token"]
 
 
 def test_unknown_cookie_starts_a_new_session(client: FlaskClient) -> None:

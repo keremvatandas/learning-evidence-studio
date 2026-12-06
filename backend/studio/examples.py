@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from studio.rules import Draft, Factor, normalize_newlines
+from studio.schemas import AssessmentIn, GoalIn
 
 TITLE = "Reservation lookup"
 SOURCE_FILENAME = "reservation.py"
@@ -24,6 +25,16 @@ QUESTIONS = (
     (2, Factor.APPLICATION, "How would you handle a temporary store failure?", 2, 2),
     (2, Factor.SELF_EVALUATION, "Which assumption would your new test check?", 2, 2),
 )
+
+
+def example_package() -> AssessmentIn:
+    """Build the same valid assessment for the setup screen and the demo installer."""
+    return AssessmentIn(
+        title=TITLE,
+        source_filename=SOURCE_FILENAME,
+        source_text=SOURCE_TEXT,
+        goals=[GoalIn(text=text) for text in GOAL_TEXTS],
+    )
 
 
 def example_drafts(

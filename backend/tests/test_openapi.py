@@ -19,6 +19,7 @@ EXPECTED_OPERATIONS = {
     ("/session", "get"),
     ("/auth/register", "post"),
     ("/auth/login", "post"),
+    ("/auth/student", "post"),
     ("/auth/logout", "post"),
     ("/example", "get"),
     ("/assessments", "get"),
@@ -28,6 +29,17 @@ EXPECTED_OPERATIONS = {
     ("/assessments/{assessmentId}/setup", "put"),
     ("/assessments/{assessmentId}/drafts", "post"),
     ("/assessments/{assessmentId}/interview", "put"),
+    ("/assessments/{assessmentId}/student-code", "post"),
+    ("/assessments/{assessmentId}/supervised-interview", "post"),
+    ("/student/assessment", "get"),
+    ("/student/answers/{questionId}", "put"),
+    ("/student/completion", "put"),
+    ("/teacher/settings/ai", "get"),
+    ("/teacher/settings/ai", "put"),
+    ("/teacher/settings/ai", "delete"),
+    ("/teacher/settings/ai/test", "post"),
+    ("/assessments/{assessmentId}/copy", "post"),
+    ("/assessments/{assessmentId}/copies/{copyId}", "put"),
     ("/assessments/{assessmentId}/answers/{questionId}", "put"),
     ("/assessments/{assessmentId}/completion", "put"),
     ("/assessments/{assessmentId}/report", "get"),
@@ -109,9 +121,26 @@ def test_every_operation_has_one_declared_tag_in_flow_order(spec: dict[str, Any]
 
     assert set(by_tag) <= set(declared)
     assert all(tag["description"] for tag in spec["tags"])
-    assert declared == ["Session", "Assessments", "Setup", "Interview", "Report", "Service"]
+    assert declared == [
+        "Settings",
+        "Student",
+        "Session",
+        "Assessments",
+        "Setup",
+        "Interview",
+        "Report",
+        "Service",
+    ]
     assert {tag: by_tag[tag] for tag in declared} == {
-        "Session": ["getSession", "register", "login", "logout"],
+        "Session": ["getSession", "studentLogin", "register", "login", "logout"],
+        "Settings": ["getAiSettings", "putAiSettings", "deleteAiSettings", "testAiConnection"],
+        "Student": [
+            "issueStudentCode",
+            "startSupervisedInterview",
+            "getStudentAssessment",
+            "putStudentAnswer",
+            "putStudentCompletion",
+        ],
         "Assessments": ["listAssessments", "deleteAssessment"],
         "Setup": [
             "getExample",
@@ -120,6 +149,8 @@ def test_every_operation_has_one_declared_tag_in_flow_order(spec: dict[str, Any]
             "putSetup",
             "postDrafts",
             "putInterview",
+            "copyForStudent",
+            "putStudentCopy",
         ],
         "Interview": ["putAnswer", "putCompletion"],
         "Report": ["getReport", "putReview"],

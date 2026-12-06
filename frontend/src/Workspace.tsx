@@ -1,5 +1,7 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
+  ApiError,
+  copyAssessmentForStudent,
   type Assessment,
   type AssessmentState,
   type Completion,
@@ -16,24 +18,17 @@ import { InterviewView } from './features/interview/InterviewView'
 import { ReportView } from './features/report/ReportView'
 import { QuestionReview } from './features/setup/QuestionReview'
 import { SetupView } from './features/setup/SetupView'
-import { Link } from './router'
-import { ActionHostContext } from './useAction'
+import { StudentAccess } from './features/student/StudentAccess'
+import { Link, navigate } from './router'
+import { ActionHostContext, useAction } from './useAction'
 import { useLeaveWarning } from './useLeaveWarning'
 import { useSessionLifecycle } from './useSessionLifecycle'
 
-/**
- * The step and role follow from the server's state, never from the client;
- * only the role band names the person who still holds the device on a handoff.
- */
+/** The assessment step follows the server's state. */
 const STEP: Record<AssessmentState, Step> = {
   setup: 1,
   interview: 2,
   review: 3,
-}
-const ROLE: Record<AssessmentState, Role> = {
-  setup: 'Teacher',
-  interview: 'Student',
-  review: 'Teacher',
 }
 
 interface Props {
@@ -52,11 +47,14 @@ export function Workspace({ assessmentId, onCreated }: Props) {
     id: string
     revision: number
     mode: Drafts['mode']
+    aiAvailable: boolean
     drafted: DraftQuestion[]
     questions: DraftQuestion[]
   } | null>(null)
   // The teacher went back from the questions to the setup; they are kept.
   const [editingSetup, setEditingSetup] = useState(false)
+  const [studentSessionActive, setStudentSessionActive] = useState(false)
+  const pendingCopyId = useRef<string | null>(null)
   const {
     status,
     error,
@@ -89,16 +87,20 @@ export function Workspace({ assessmentId, onCreated }: Props) {
   function showDrafts(
     created: Pick<Assessment, 'id' | 'revision'>,
     proposed: Drafts,
+    replace = false,
   ) {
     setEditingSetup(false)
     // Questions already prepared for this revision keep the teacher's edits.
     setProposal((current) =>
-      current?.id === created.id && current.revision === created.revision
+      !replace &&
+      current?.id === created.id &&
+      current.revision === created.revision
         ? current
         : {
             id: created.id,
             revision: created.revision,
             mode: proposed.mode,
+            aiAvailable: proposed.aiAvailable ?? false,
             drafted: proposed.questions,
             questions: proposed.questions,
           },
@@ -113,10 +115,57 @@ export function Workspace({ assessmentId, onCreated }: Props) {
     setAssessment((current) => current && { ...current, ...completion })
   }
 
+  async function copyForStudent(id: string) {
+    const path = location.pathname
+    const storageKey = `learning-evidence-studio:pending-copy:${id}`
+    let copyId = pendingCopyId.current
+    try {
+      copyId ??= sessionStorage.getItem(storageKey)
+    } catch {
+      // The in-memory ID still covers retries when browser storage is unavailable.
+    }
+    copyId ??= crypto.randomUUID()
+    pendingCopyId.current = copyId
+    try {
+      sessionStorage.setItem(storageKey, copyId)
+    } catch {
+      // In-memory retries remain safe for this view.
+    }
+    function clearPendingCopy() {
+      pendingCopyId.current = null
+      try {
+        sessionStorage.removeItem(storageKey)
+      } catch {
+        // Storage may be unavailable throughout the request.
+      }
+    }
+    try {
+      const copied = await copyAssessmentForStudent(id, copyId)
+      clearPendingCopy()
+      if (location.pathname === path) navigate(`/assessments/${copied.id}`)
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'copy_id_in_use')
+        clearPendingCopy()
+      throw error
+    }
+  }
+
+  function onInterviewConflict(error: unknown) {
+    if (error instanceof ApiError && error.code === 'student_session_active') {
+      setStudentSessionActive(true)
+      return true
+    }
+    return handleConflict(error)
+  }
+
+  // The views and the header's copy action share one host: writes count as in
+  // flight, and a reset session or conflict reloads instead of failing.
+  const host = { beginWrite, handleConflict: onInterviewConflict, writing }
+  const copy = useAction(host)
+
   const state = assessment?.state ?? 'setup'
-  const role = ROLE[state]
-  // The device changes hands before the interview and before the review.
-  const handoff = state !== 'setup' && state !== entered
+  const supervised = entered === 'interview'
+  const role: Role = supervised && state !== 'setup' ? 'Student' : 'Teacher'
   // Drafts apply only to the assessment and revision they were made for; any
   // other assessment, or a newer revision of it, needs new ones.
   const drafts =
@@ -128,9 +177,9 @@ export function Workspace({ assessmentId, onCreated }: Props) {
       : null
   const reviewing = drafts !== null && !editingSetup
   // Edited or added questions are lost if the page is left before approval.
-  useLeaveWarning(
-    drafts !== null && !sameQuestions(drafts.drafted, drafts.questions),
-  )
+  const edited =
+    drafts !== null && !sameQuestions(drafts.drafted, drafts.questions)
+  useLeaveWarning(edited)
 
   function renderView() {
     if (state === 'setup') {
@@ -139,7 +188,12 @@ export function Workspace({ assessmentId, onCreated }: Props) {
           <QuestionReview
             assessment={assessment}
             mode={drafts.mode}
+            aiAvailable={drafts.aiAvailable}
+            edited={edited}
             questions={drafts.questions}
+            onGenerated={transition((generated) =>
+              showDrafts(assessment, generated, true),
+            )}
             onChange={(questions) =>
               setProposal((current) => current && { ...current, questions })
             }
@@ -156,32 +210,52 @@ export function Workspace({ assessmentId, onCreated }: Props) {
             content={content}
             assessment={assessment}
             discardsQuestions={drafts !== null}
+            editedQuestions={edited}
             onStored={transition(setAssessment)}
-            onDrafted={transition(showDrafts)}
+            onDrafted={transition((stored, drafted) =>
+              showDrafts(stored, drafted, drafted.mode === 'ai'),
+            )}
             onCreatedElsewhere={onCreated}
           />
         )
       )
     }
     if (!assessment) return null
-    if (state === 'interview') {
-      return handoff ? (
+    if (state === 'interview' && supervised && studentSessionActive) {
+      return (
         <HandoffView
-          heading="Hand the device to the student"
-          action="Start interview"
-          onContinue={() => enter(state)}
+          heading="Hand the device back to your teacher"
+          action="Open teacher controls"
+          onContinue={() => {
+            setStudentSessionActive(false)
+            enter('setup')
+            refresh()
+          }}
         >
-          The questions are approved. Pass the device to the student, who starts
-          the interview.
+          A student session is currently active on another device. Your teacher
+          can continue it here.
         </HandoffView>
-      ) : (
+      )
+    }
+    if (state === 'interview') {
+      return supervised ? (
         <InterviewView
           assessment={assessment}
           onCompleted={transition(finishInterview)}
         />
+      ) : (
+        <StudentAccess
+          id={assessment.id}
+          hasAnswers={assessment.answers.length > 0}
+          onRefresh={refresh}
+          onSupervisedInterview={transition((current) => {
+            setAssessment(current)
+            enter('interview')
+          })}
+        />
       )
     }
-    return handoff ? (
+    return supervised ? (
       <HandoffView
         heading="Hand the device back to your teacher"
         action="Open teacher review"
@@ -198,15 +272,29 @@ export function Workspace({ assessmentId, onCreated }: Props) {
     <>
       <AppHeader>
         {/* Not on the student's screens: they still hold the device. */}
-        {status !== 'loading' && role === 'Teacher' && !handoff && (
-          <Link to="/assessments" className="button button--secondary">
-            Your assessments
-          </Link>
+        {status !== 'loading' && role === 'Teacher' && (
+          <>
+            <Link to="/assessments" className="button button--secondary">
+              Your assessments
+            </Link>
+            {assessment && state !== 'setup' && (
+              <button
+                type="button"
+                className="button button--secondary"
+                disabled={copy.pending || writing}
+                onClick={() =>
+                  void copy.run(() => copyForStudent(assessment.id))
+                }
+              >
+                {copy.pending
+                  ? 'Creating interview…'
+                  : 'New interview for another student'}
+              </button>
+            )}
+          </>
         )}
       </AppHeader>
-      {status === 'ready' && (
-        <RoleBand current={handoff && entered ? ROLE[entered] : role} />
-      )}
+      {status === 'ready' && <RoleBand current={role} />}
       <div className="app-page">
         {status === 'ready' && <StepBar current={STEP[state]} />}
         <main className="app-main" aria-busy={loadPending || writing}>
@@ -220,10 +308,9 @@ export function Workspace({ assessmentId, onCreated }: Props) {
               onRetry={status === 'ready' ? refresh : reload}
             />
           )}
+          {copy.error !== null && <ErrorAlert error={copy.error} />}
           {status === 'ready' && (
-            <ActionHostContext value={{ beginWrite, handleConflict, writing }}>
-              {renderView()}
-            </ActionHostContext>
+            <ActionHostContext value={host}>{renderView()}</ActionHostContext>
           )}
         </main>
       </div>
@@ -238,6 +325,7 @@ function sameQuestions(a: DraftQuestion[], b: DraftQuestion[]): boolean {
       (q, i) =>
         q.goalId === b[i].goalId &&
         q.factor === b[i].factor &&
+        q.difficulty === b[i].difficulty &&
         q.prompt === b[i].prompt &&
         q.lineStart === b[i].lineStart &&
         q.lineEnd === b[i].lineEnd,

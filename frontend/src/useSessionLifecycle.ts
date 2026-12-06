@@ -66,7 +66,8 @@ export function useSessionLifecycle(
   // The state the person at the device has entered. A handoff shows while the
   // server's state differs, however the page got there (a transition, or an
   // in-place reload after a conflict); a fresh load enters what the browser
-  // remembers for this assessment, or else what it finds.
+  // remembers for this assessment. A teacher opening an approved assessment
+  // for the first time starts at the student sign-in controls.
   const [entered, setEntered] = useState<AssessmentState | null>(null)
   // Announced after a conflict made the app reload what the server holds.
   const [notice, setNotice] = useState('')
@@ -111,7 +112,9 @@ export function useSessionLifecycle(
         const remembered = start.assessment && readEntered(start.assessment.id)
         setEntered(
           (current) =>
-            current ?? remembered ?? start.assessment?.state ?? 'setup',
+            current ??
+            remembered ??
+            (start.assessment?.state === 'review' ? 'review' : 'setup'),
         )
         setError(null) // an earlier load may have failed
         setStatus('ready')

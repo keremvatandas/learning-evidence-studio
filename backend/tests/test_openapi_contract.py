@@ -13,6 +13,7 @@ from openapi_schema_validator import OAS30Validator, oas30_format_checker
 from sqlalchemy.exc import OperationalError
 from werkzeug.test import TestResponse
 
+from studio.errors import ApiError
 from studio.openapi import build_spec, operation_of
 from tests.conftest import anonymous_csrf, approve_example, create_example, start_session
 from tests.test_openapi import operations, resolve
@@ -31,6 +32,7 @@ CONFLICTS: dict[tuple[str, str], tuple[Start, int]] = {
     ("putCompletion", "invalid_state"): (create_example, 1),
     ("putCompletion", "stale_revision"): (approve_example, 1),
     ("putCompletion", "unanswered_questions"): (approve_example, 2),
+    ("startSupervisedInterview", "invalid_state"): (create_example, 1),
     ("getReport", "invalid_state"): (approve_example, 0),
     ("putReview", "invalid_state"): (approve_example, 0),
 }
@@ -92,7 +94,7 @@ class Journey:
 
 
 def test_a_journey_through_every_operation_matches_the_document(
-    app: Flask, spec: dict[str, Any]
+    app: Flask, spec: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     journey = Journey(app, spec)
     call = journey.call
@@ -106,6 +108,13 @@ def test_a_journey_through_every_operation_matches_the_document(
     call("POST", "/api/auth/logout")
     journey.csrf = {"X-CSRF-Token": call("GET", "/api/session")["csrfToken"]}
     journey.csrf = {"X-CSRF-Token": call("POST", "/api/auth/login", credentials)["csrfToken"]}
+    assert call("GET", "/api/teacher/settings/ai")["source"] == "disabled"
+    settings = {"provider": "anthropic", "model": "claude-test", "apiKey": "test-key"}
+    assert call("PUT", "/api/teacher/settings/ai", settings)["source"] == "teacher"
+    with monkeypatch.context() as patch:
+        patch.setattr("studio.ai_questions.QuestionGenerator.generate", lambda *_: None)
+        call("POST", "/api/teacher/settings/ai/test")
+    assert call("DELETE", "/api/teacher/settings/ai")["source"] == "disabled"
     example = call("GET", "/api/example")
     url = f"/api/assessments/{uuid4()}"
     call("PUT", url, example)
@@ -115,8 +124,17 @@ def test_a_journey_through_every_operation_matches_the_document(
     drafts = call("POST", f"{url}/drafts", {"revision": 2, "mode": "offline"})
     approved = call("PUT", f"{url}/interview", {"revision": 2, "questions": drafts["questions"]})
     q1 = approved["questions"][0]
-    call("PUT", f"{url}/answers/{q1['id']}", {"status": "answered", "text": "Nothing found."})
-    call("PUT", f"{url}/completion", {"revision": 3, "confirmSkipped": True})
+    code = call("POST", f"{url}/student-code")["code"]
+    learner = Journey(app, spec)
+    learner.csrf = {"X-CSRF-Token": learner.call("GET", "/api/session")["csrfToken"]}
+    session = learner.call("POST", "/api/auth/student", {"code": code})
+    learner.csrf = {"X-CSRF-Token": session["csrfToken"]}
+    assert learner.call("GET", "/api/student/assessment")["state"] == "interview"
+    learner.call(
+        "PUT", f"/api/student/answers/{q1['id']}", {"status": "answered", "text": "Student answer."}
+    )
+    learner.call("PUT", "/api/student/completion", {"revision": 3, "confirmSkipped": True})
+    journey.seen.update(learner.seen)
     report = call("GET", f"{url}/report")
     answers = {q["answer"]["status"] for goal in report["goals"] for q in goal["questions"]}
     assert answers == {"answered", "skipped"}
@@ -128,8 +146,30 @@ def test_a_journey_through_every_operation_matches_the_document(
     )
     listed = call("GET", "/api/assessments")["assessments"]
     assert [item["decisionCount"] for item in listed] == [1]
+    copied = call("POST", f"{url}/copy")
+    assert copied["answers"] == []
+    call("DELETE", f"/api/assessments/{copied['id']}")
+    copy_url = f"{url}/copies/{uuid4()}"
+    assert call("PUT", copy_url) == call("PUT", copy_url)
     call("DELETE", url)
     call("POST", "/api/auth/logout")
+
+    # Also validate the legacy supervised completion operation.
+    journey.csrf = {"X-CSRF-Token": call("GET", "/api/session")["csrfToken"]}
+    journey.csrf = {"X-CSRF-Token": call("POST", "/api/auth/login", credentials)["csrfToken"]}
+    supervised = approve_example(journey.client, journey.csrf)
+    supervised_url = f"/api/assessments/{supervised['id']}"
+    call("POST", f"{supervised_url}/supervised-interview")
+    call(
+        "PUT",
+        f"{supervised_url}/answers/{supervised['questions'][0]['id']}",
+        {"status": "answered", "text": "Nothing found."},
+    )
+    call(
+        "PUT",
+        f"/api/assessments/{supervised['id']}/completion",
+        {"revision": 2, "confirmSkipped": True},
+    )
 
     assert journey.seen == {op["operationId"] for _, _, op in operations(spec)}
 
@@ -156,6 +196,7 @@ def _request(
             {"revision": revision, "questions": [question | {"lineStart": 1, "lineEnd": 1}] * 3},
         ),
         "putAnswer": ("PUT", f"{url}/answers/{uuid4()}", {"status": "skipped", "text": ""}),
+        "startSupervisedInterview": ("POST", f"{url}/supervised-interview", None),
         "putCompletion": (
             "PUT",
             f"{url}/completion",
@@ -173,7 +214,7 @@ def _request(
 
 
 def _fail_with(error: Exception) -> Callable[..., NoReturn]:
-    def fail(*_args: object) -> NoReturn:
+    def fail(*_args: object, **_kwargs: object) -> NoReturn:
         raise error
 
     return fail
@@ -202,6 +243,50 @@ def _provoke(
     def send(**options: Any) -> TestResponse:
         return client.open(url, method=method.upper(), headers=csrf, **options)
 
+    student_errors = {
+        "bad_request",
+        "request_entity_too_large",
+        "validation_error",
+        "invalid_state",
+        "stale_revision",
+        "unanswered_questions",
+    }
+    if operation_id in ("putStudentAnswer", "putStudentCompletion") and code in student_errors:
+        approved = approve_example(client, csrf)
+        assessment_url = f"/api/assessments/{approved['id']}"
+        invite = client.post(f"{assessment_url}/student-code", headers=csrf).get_json()["code"]
+        learner = app.test_client()
+        student_sign_in = learner.post(
+            "/api/auth/student",
+            json={"code": invite},
+            headers=anonymous_csrf(learner),
+        )
+        assert student_sign_in.status_code == 200
+        student_csrf = {"X-CSRF-Token": student_sign_in.get_json()["csrfToken"]}
+        if code == "invalid_state":
+            assert (
+                learner.put(
+                    "/api/student/completion",
+                    headers=student_csrf,
+                    json={"revision": 2, "confirmSkipped": True},
+                ).status_code
+                == 200
+            )
+        client = learner
+        csrf = student_csrf
+        if operation_id == "putStudentAnswer":
+            url = f"/api/student/answers/{approved['questions'][0]['id']}"
+        if code in {"invalid_state", "stale_revision", "unanswered_questions"}:
+            body = (
+                {"status": "skipped", "text": ""}
+                if operation_id == "putStudentAnswer"
+                else {
+                    "revision": 1 if code == "stale_revision" else 2,
+                    "confirmSkipped": False,
+                }
+            )
+            return send(json=body)
+
     if (operation_id, code) in CONFLICTS:
         start, revision = CONFLICTS[operation_id, code]
         return _request(client, csrf, start(client, csrf), operation_id, revision)
@@ -216,6 +301,46 @@ def _provoke(
         other = app.test_client()
         other.post(url, json=credentials, headers=anonymous_csrf(other))
         return send(json=credentials)
+    if code == "registration_closed":
+        with monkeypatch.context() as patch:
+            patch.setitem(app.config, "TEACHER_REGISTRATION_OPEN", False)
+            return send(json=credentials)
+    if code == "invalid_student_code":
+        return send(json={"code": "x" * 22})
+    if code == "api_key_required":
+        return send(json={"provider": "anthropic"})
+    if code in {"ai_auth_failed", "ai_quota_exceeded", "ai_model_unavailable"}:
+        client.put(
+            "/api/teacher/settings/ai",
+            json={"provider": "anthropic", "apiKey": "test-key"},
+            headers=csrf,
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "studio.ai_questions.QuestionGenerator.generate",
+                _fail_with(ApiError(503, code, "Test failure.")),
+            )
+            if operation_id == "testAiConnection":
+                return send()
+            created = create_example(client, csrf)
+            return client.post(
+                f"/api/assessments/{created['id']}/drafts",
+                json={"revision": 1, "mode": "ai"},
+                headers=csrf,
+            )
+    if code == "ai_unavailable":
+        if operation_id == "testAiConnection":
+            return send()
+        if operation_id == "putAiSettings":
+            with monkeypatch.context() as patch:
+                patch.setattr("studio.ai_settings.TeacherAISettings._key", _fail_with(OSError()))
+                return send(json={"provider": "anthropic", "apiKey": "test-key"})
+        created = create_example(client, csrf)
+        return client.post(
+            f"/api/assessments/{created['id']}/drafts",
+            json={"revision": 1, "mode": "ai"},
+            headers=csrf,
+        )
     if code == "bad_request":
         return send(data="{", content_type="application/json")
     if code == "request_entity_too_large":
@@ -230,6 +355,33 @@ def _provoke(
     if code == "not_signed_in":
         visitor = app.test_client()
         return visitor.open(url, method=method.upper(), headers=anonymous_csrf(visitor), json={})
+    if code == "student_session_active":
+        approved = approve_example(client, csrf)
+        base = f"/api/assessments/{approved['id']}"
+        invite = client.post(f"{base}/student-code", headers=csrf).get_json()["code"]
+        learner = app.test_client()
+        assert (
+            learner.post(
+                "/api/auth/student", json={"code": invite}, headers=anonymous_csrf(learner)
+            ).status_code
+            == 200
+        )
+        return _request(client, csrf, approved, operation_id, 2)
+    if code == "copy_id_in_use":
+        source = create_example(client, csrf)["id"]
+        return client.put(f"/api/assessments/{source}/copies/{source}", headers=csrf)
+    if operation_id == "issueStudentCode" and code == "invalid_state":
+        created = create_example(client, csrf)
+        return client.post(f"/api/assessments/{created['id']}/student-code", headers=csrf)
+    if operation_id == "issueStudentCode" and code == "student_answers_exist":
+        approved = approve_example(client, csrf)
+        base = f"/api/assessments/{approved['id']}"
+        client.put(
+            f"{base}/answers/{approved['questions'][0]['id']}",
+            json={"status": "skipped", "text": ""},
+            headers=csrf,
+        )
+        return client.post(f"{base}/student-code", headers=csrf)
     faults = {"internal_error": RuntimeError("boom"), "busy": _busy()}
     if code in faults:
         # Every API request first looks up its session: fail it the way the database would.

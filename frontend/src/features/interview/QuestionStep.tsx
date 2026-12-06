@@ -13,6 +13,7 @@ import { useAction } from '../../useAction'
 
 interface Props {
   assessmentId: string
+  persistAnswer?: typeof saveAnswer
   question: Question
   goal: Goal
   /** The answer as it stands in the field, saved or not. */
@@ -27,6 +28,7 @@ interface Props {
 /** One interview question: answer it, skip it or go back. */
 export function QuestionStep({
   assessmentId,
+  persistAnswer = saveAnswer,
   question,
   goal,
   text,
@@ -57,7 +59,7 @@ export function QuestionStep({
     setLastStatus(status)
     const input = { status, text: status === 'answered' ? text : '' }
     void run(async () =>
-      onSaved(await saveAnswer(assessmentId, question.id, input)),
+      onSaved(await persistAnswer(assessmentId, question.id, input)),
     )
   }
 

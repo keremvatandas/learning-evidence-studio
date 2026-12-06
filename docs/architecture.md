@@ -91,6 +91,9 @@ shows a handoff when the assessment moves past the step entered on the device.
 | `lifecycle.py` | What each state allows, and the two transitions. |
 | `rules.py` | Domain rules for question sets, answers and decisions. |
 | `examples.py` | The built-in example and its ready-made questions: they fit only its title, file and source, and go to each goal whose text is unchanged. |
+| `ai_questions.py` | Server-side OpenAI Chat Completions and Anthropic Messages requests, rate limits and validation for model-generated questions. |
+| `ai_settings.py` | Per-teacher provider settings and AES-GCM encryption of API keys. |
+| `student.py` | One-use sign-in codes and assessment-scoped student sessions. |
 
 Dependencies run one way: routes call use cases, use cases call the pure
 modules. Only `app.py`, `cli.py`, `db.py`, `error_handlers.py`, `openapi.py` and
@@ -105,6 +108,11 @@ that.
 erDiagram
   teacher |o--o{ session : "signs in with"
   teacher ||--o{ assessment : owns
+  assessment ||--o| assessment_copy : tracks
+  teacher ||--o| teacher_ai_settings : configures
+  assessment ||--o| student_access : opens
+  student_access ||--o| student_session : authorizes
+  session ||--o| student_session : scopes
   assessment ||--|{ goal : has
   assessment ||--o{ question : has
   goal ||--o{ question : "asked about"
@@ -171,19 +179,27 @@ question or goal, and the state check stops them once the interview is
 complete or before review starts. A decision and its citations are replaced
 in one transaction, so concurrent decisions never mix.
 
+**Live drafts.** The server takes an authorised snapshot of the setup, calls
+the configured provider outside the database transaction and checks the
+session, state and revision again before returning the result. Provider output
+must pass the same question-set rules as teacher approval. Draft generation
+leaves the assessment untouched.
+
 ## Security model
 
 **Session.** `GET /api/session` creates an anonymous session on the first visit.
 The random token goes into the `studio_session` cookie (`HttpOnly`,
 `SameSite=Strict`, `Secure` when configured). Registration and sign-in replace
 the session with one that carries the teacher and issue new cookie and CSRF
-tokens. Sign-out and password resets revoke session records.
+tokens. Sign-out and password resets revoke session records. Anonymous
+sessions expire after 30 minutes. Signed-in sessions expire after eight hours.
 
 **Accounts.** The app stores email addresses in lowercase. It checks a hash
 for both a wrong password and an unknown email, and returns the same `401`.
 After five failed sign-ins for an email within 15 minutes, the process returns
-`429` for that address until the oldest failure ages out. Registration is
-open and reports email reuse with `409 email_taken`.
+`429` for that address until the oldest failure ages out. The operator
+provisions teachers with `create-teacher`. Public registration is disabled
+by default. When enabled, it reports email reuse with `409 email_taken`.
 
 **CSRF.** Every request that matches an API route with a method other than
 GET, HEAD or OPTIONS must send the `csrfToken` from the body of
@@ -199,6 +215,24 @@ random client-generated UUID.
 **Input.** Request models reject unknown fields, so a client cannot set a
 `state`; errors never echo the submitted value. Size limits are in
 [api.md](api.md#conventions).
+
+**AI provider.** A teacher starts generation explicitly. Personal settings
+use the provider's official endpoint with that teacher's encrypted key.
+The operator can provide a server-wide fallback. The upstream request contains the numbered
+submission text and learning goals. The adapter sends a single JSON request,
+follows no redirects, limits response size and hides provider error details
+from both API responses and application logs. Teachers can test the saved
+configuration with a synthetic assignment under the same provider limits.
+
+**Student scope.** A code is stored as a hash and consumed within a write
+transaction. The new session has no teacher id and names one assessment.
+Student writes lock the assessment before checking the session binding.
+Code issuance and supervised handoff use the same lock when revoking that
+binding. Issuing and claiming codes are allowed only before the first answer
+or skip is saved. A supervised handoff revokes separate access and returns
+the saved answers. The teacher can copy the assignment into an independent
+assessment by supplying a copy UUID. The stored source relationship lets a
+retry return that copy without resetting its progress.
 
 **Headers** on every response (the Swagger UI routes set their own
 `Content-Security-Policy`, see [Testing and delivery](#testing-and-delivery)):
@@ -224,7 +258,7 @@ React uses a history API router and component state.
 
 | Piece | Owns | Rule it protects |
 | --- | --- | --- |
-| `api.ts` | `fetch`, CSRF token, 15-second timeout per request | A Web Lock serialises session loads, account changes and dashboard loads across tabs. |
+| `api.ts` | `fetch`, CSRF token, 15-second timeout (30 seconds for AI drafting) | A Web Lock serialises session loads, account changes and dashboard loads across tabs. |
 | `useSessionLifecycle` | Assessment, example, entered step, in-flight operations | `409 stale_revision` and `invalid_state` reload in place and preserve unsaved input in views that stay mounted. `403 csrf_failed` reloads the workspace from scratch. |
 | `useAction`, `ActionHostContext` | Pending and error state of user actions | Conflicts go to the shell before a view shows them. Loads do not go through it: the shell's loads live in `useSessionLifecycle`, and `ReportView` loads the report in its own effect with its own retry. |
 | `App.tsx`, `router.tsx` | Sign-in, dashboard and workspace addresses | In-app navigation and Back ask before leaving unsaved changes. |
@@ -305,7 +339,7 @@ architectural ones:
 - One SQLite file and one process. Code written for other databases
   (`REPEATABLE READ` reads, the create fallback) has never run against one.
 - Schema changes require a fresh database. Start-up refuses older schemas.
-- Sessions and assessment data have no automatic expiry.
+- Assessment data has no automatic expiry.
 - The sign-in limit is scoped to an email and process. Restarting clears it.
 - Session loading needs Web Locks, so a secure context (HTTPS, or
   `localhost` / `127.0.0.1`; not `0.0.0.0` or a LAN address over HTTP). The

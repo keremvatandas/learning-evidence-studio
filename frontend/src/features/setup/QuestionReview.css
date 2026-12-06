@@ -71,6 +71,7 @@
   font-size: 1.25rem;
 }
 
+.question-card__field--goalId,
 .question-card__field--prompt {
   grid-column: 1 / -1;
 }
@@ -87,8 +88,8 @@
 }
 
 @media (max-width: 759px) {
-  .question-card__field--goalId,
-  .question-card__field--factor {
+  .question-card__field--factor,
+  .question-card__field--difficulty {
     grid-column: 1 / -1;
   }
 }

@@ -24,7 +24,12 @@ import {
   Q1,
   questions,
 } from './test/fixtures'
-import { freshSession, loadApplied, sessionIn } from './test/session'
+import {
+  freshSession,
+  loadApplied,
+  sessionIn,
+  supervisedSessionIn,
+} from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -197,7 +202,9 @@ describe('App when a conflict reload returns an assessment in setup', () => {
 
 describe('App when the reload after a conflict fails', () => {
   it('keeps the unsaved answer and retries the load in place', async () => {
-    sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
+    supervisedSessionIn(
+      makeAssessment({ state: 'interview', revision: 2, questions }),
+    )
     vi.mocked(saveAnswer)
       .mockRejectedValueOnce(
         new ApiError(409, 'invalid_state', 'The assessment has changed.'),

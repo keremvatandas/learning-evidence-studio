@@ -6,7 +6,7 @@ const Q1_ANSWER =
 const Q2_ANSWER =
   'Catch the store timeout and return 503 so the client retries.'
 const G2_NOTE = 'Ask which failure the new test would simulate.'
-const PASSWORD = 'correct horse battery'
+const PASSWORD = crypto.randomUUID()
 
 /** Register a new teacher; every test and browser gets its own (one database). */
 async function registerTeacher(page: Page): Promise<string> {
@@ -127,8 +127,10 @@ test('teacher sets up, student answers, teacher decides', async ({
     .click()
 
   // Student: interview.
-  await expect(heading(page, 'Hand the device to the student')).toBeVisible()
-  await page.getByRole('button', { name: 'Start interview' }).click()
+  await expect(heading(page, 'Student sign-in')).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Start interview on this device' })
+    .click()
 
   await expect(heading(page, 'Assessment interview')).toBeVisible()
   await expect(page.getByText('Referenced lines 3–4')).toBeVisible()
@@ -260,6 +262,71 @@ test('teacher sets up, student answers, teacher decides', async ({
   await expect(page.getByText('No assessments yet.')).toBeVisible()
 })
 
+test('teacher settings and student sign-in use separate sessions', async ({
+  page,
+  browser,
+}) => {
+  await registerTeacher(page)
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(heading(page, 'Settings')).toBeVisible()
+  await page.getByLabel('Provider', { exact: true }).selectOption('anthropic')
+  await page.getByLabel('Model (optional)').fill('claude-test')
+  await page.getByLabel('API key').fill(crypto.randomUUID())
+  await page.getByRole('button', { name: 'Save AI settings' }).click()
+  await expect(page.getByText('AI settings saved.')).toBeVisible()
+  await expect(page.getByLabel('API key')).toHaveValue('')
+  const connections = page.getByRole('list', {
+    name: 'Configured AI connections',
+  })
+  await expect(connections).toContainText('Anthropic (Claude)')
+  await expect(connections).toContainText('claude-test')
+  await expectAccessible(page)
+  await page.getByRole('link', { name: 'New assessment' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Generate with AI' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Review question drafts' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Generate with AI' }),
+  ).toBeEnabled()
+  await page
+    .getByRole('button', { name: 'Approve and start interview' })
+    .click()
+  await page
+    .getByRole('button', { name: 'Create student sign-in code' })
+    .click()
+  const code = await page
+    .getByRole('status')
+    .filter({ hasText: 'Sign-in code' })
+    .locator('code')
+    .innerText()
+
+  const learnerContext = await browser.newContext()
+  const learner = await learnerContext.newPage()
+  try {
+    await learner.goto(new URL('/login', page.url()).href)
+    await learner.getByRole('button', { name: 'Student', exact: true }).click()
+    await learner.getByLabel('Sign-in code').fill(code)
+    await learner.getByRole('button', { name: 'Sign in as student' }).click()
+    await expect(learner).toHaveURL(/\/student$/)
+    await expect(heading(learner, 'Assessment interview')).toBeVisible()
+    await expectAccessible(learner)
+    await learner.goto(new URL('/teacher/settings', page.url()).href)
+    await expect(learner).toHaveURL(/\/student$/)
+    await expect(heading(learner, 'Assessment interview')).toBeVisible()
+    for (let question = 1; question <= 3; question += 1) {
+      await expect(learner.getByText(`Question ${question} of 3`)).toBeVisible()
+      await learner.getByRole('button', { name: 'Skip question' }).click()
+    }
+    await learner.getByRole('button', { name: 'Finish interview' }).click()
+    await expect(heading(learner, 'Interview submitted')).toBeVisible()
+    await page.getByRole('button', { name: 'Refresh assessment' }).click()
+    await expect(heading(page, 'Evidence report')).toBeVisible()
+  } finally {
+    await learnerContext.close()
+  }
+})
+
 test('teacher keeps the ready-made questions and writes one for an edited goal', async ({
   page,
 }) => {
@@ -327,8 +394,10 @@ test('teacher keeps the ready-made questions and writes one for an edited goal',
   await expectAccessible(page)
   await approve.click()
 
-  await expect(heading(page, 'Hand the device to the student')).toBeVisible()
-  await page.getByRole('button', { name: 'Start interview' }).click()
+  await expect(heading(page, 'Student sign-in')).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Start interview on this device' })
+    .click()
 
   await expect(heading(page, 'Assessment interview')).toBeVisible()
   await expect(page.getByText('Question 1 of 3')).toBeVisible()

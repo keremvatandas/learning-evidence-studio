@@ -1,10 +1,18 @@
 /** The words the UI uses for domain values, in one place. */
-import type { Decision, Factor } from './api'
+import type { Decision, Difficulty, Factor } from './api'
 
 export const FACTOR_LABELS: Record<Factor, string> = {
   knowledge: 'Knowledge',
   application: 'Application',
+  process_continuity: 'Process continuity',
   self_evaluation: 'Self-evaluation',
+  situated_understanding: 'Situated understanding',
+}
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  basic: 'Basic',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
 }
 
 export const DECISION_LABELS: Record<Decision, string> = {

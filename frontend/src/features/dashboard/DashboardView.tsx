@@ -160,6 +160,12 @@ export function DashboardView() {
                 <Link to="/assessments/new" className="button">
                   New assessment
                 </Link>
+                <Link
+                  to="/teacher/settings"
+                  className="button button--secondary"
+                >
+                  Settings
+                </Link>
               </div>
               {loaded.items.length === 0 ? (
                 <p className="meta dashboard-empty">No assessments yet.</p>

@@ -56,6 +56,8 @@ def test_index_is_served_without_caching(ui_client: FlaskClient) -> None:
     "path",
     [
         "/login",
+        "/student",
+        "/teacher/settings",
         "/assessments",
         "/assessments/new",
         "/assessments/0b5c3f4e-8f9a-4d2b-9c1e-7a6b5c4d3e2f",

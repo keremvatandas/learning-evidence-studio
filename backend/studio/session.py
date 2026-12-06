@@ -4,13 +4,14 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import Connection, delete, insert, select
+from sqlalchemy import Connection, delete, insert, or_, select
 
 from studio.errors import ApiError
 from studio.tables import session as session_table
+from studio.tables import student_session
 
 
 @dataclass(frozen=True)
@@ -20,16 +21,19 @@ class Session:
     id: str
     csrf_token: str
     teacher_id: UUID | None
+    student_assessment_id: UUID | None = None
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(conn: Connection, teacher_id: UUID | None = None) -> tuple[str, Session]:
+def create_session(
+    conn: Connection, teacher_id: UUID | None = None, *, student_assessment_id: UUID | None = None
+) -> tuple[str, Session]:
     """Create a session and return the raw cookie token with it."""
     token = secrets.token_urlsafe(32)
-    created = Session(id=_hash(token), csrf_token=secrets.token_urlsafe(32), teacher_id=teacher_id)
+    created = Session(_hash(token), secrets.token_urlsafe(32), teacher_id, student_assessment_id)
     conn.execute(
         insert(session_table).values(
             id=created.id,
@@ -38,6 +42,13 @@ def create_session(conn: Connection, teacher_id: UUID | None = None) -> tuple[st
             created_at=datetime.now(UTC),
         )
     )
+    if student_assessment_id is not None:
+        conn.execute(
+            insert(student_session).values(
+                session_id=created.id,
+                assessment_id=student_assessment_id,
+            )
+        )
     return token, created
 
 
@@ -45,12 +56,29 @@ def load_session(conn: Connection, token: str | None, *, lock: bool = False) -> 
     """Return the session for a raw cookie token, or None."""
     if not token:
         return None
-    query = select(session_table.c.id, session_table.c.csrf_token, session_table.c.teacher_id)
-    query = query.where(session_table.c.id == _hash(token))
-    row = conn.execute(query.with_for_update() if lock else query).first()
+    now = datetime.now(UTC)
+    query = (
+        select(
+            session_table.c.id,
+            session_table.c.csrf_token,
+            session_table.c.teacher_id,
+            student_session.c.assessment_id,
+        )
+        .outerjoin(student_session)
+        .where(
+            session_table.c.id == _hash(token),
+            session_table.c.created_at > now - timedelta(hours=8),
+            or_(
+                session_table.c.teacher_id.is_not(None),
+                student_session.c.assessment_id.is_not(None),
+                session_table.c.created_at > now - timedelta(minutes=30),
+            ),
+        )
+    )
+    row = conn.execute(query.with_for_update(of=session_table) if lock else query).first()
     if row is None:
         return None
-    return Session(id=row.id, csrf_token=row.csrf_token, teacher_id=row.teacher_id)
+    return Session(row.id, row.csrf_token, row.teacher_id, row.assessment_id)
 
 
 def replace_session(conn: Connection, session_id: str, teacher_id: UUID) -> tuple[str, Session]:
