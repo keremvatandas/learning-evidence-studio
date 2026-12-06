@@ -6,18 +6,21 @@ from flask import Blueprint, Response, current_app, g, request
 from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
 
-from studio import assessments, examples, interview, questions, report
+from studio import accounts, assessments, examples, interview, questions, report
 from studio.db import read_transaction, write_transaction
 from studio.error_handlers import API_PREFIX
+from studio.errors import ApiError
 from studio.lifecycle import Action
 from studio.openapi import document_response, operation
 from studio.schemas import (
     AnswerIn,
     AnswerOut,
     AssessmentIn,
+    AssessmentListOut,
     AssessmentOut,
     CompletionIn,
     CompletionOut,
+    CredentialsIn,
     DraftsIn,
     DraftsOut,
     ExampleOut,
@@ -30,6 +33,7 @@ from studio.schemas import (
     ReviewOut,
     SessionOut,
     SetupIn,
+    TeacherOut,
     to_api_error,
 )
 from studio.session import (
@@ -39,7 +43,9 @@ from studio.session import (
     csrf_matches,
     delete_session,
     load_session,
+    replace_session,
 )
+from studio.throttle import THROTTLE_KEY, LoginThrottle
 
 COOKIE_NAME = "studio_session"
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -62,11 +68,19 @@ def _current_session() -> Session | None:
     return current
 
 
+def _teacher_id() -> UUID:
+    """Return the signed-in teacher's id; without one, answer `401 not_signed_in`."""
+    current = _current_session()
+    if current is None or current.teacher_id is None:
+        raise ApiError(401, "not_signed_in", "Sign in to continue.")
+    return current.teacher_id
+
+
 def _session_id() -> str:
-    """Return the caller's session id; without one, nothing it asks for exists."""
+    """Return the caller's session id; a write always has one, the CSRF check needs it."""
     current = _current_session()
     if current is None:
-        raise assessments.not_found()
+        raise csrf_failed()
     return current.id
 
 
@@ -92,6 +106,14 @@ def _set_cookie(response: Response, token: str) -> None:
     )
 
 
+def _signed_in(token: str, current: Session, teacher: TeacherOut, status: int) -> Response:
+    """Answer a sign-in: the new session's token in the body, its cookie in the header."""
+    body = SessionOut(csrf_token=current.csrf_token, teacher=teacher)
+    response = _json(body, status)
+    _set_cookie(response, token)
+    return response
+
+
 @api.get("/health")
 @operation(tag="Service", response=HealthOut, session="none")
 def health() -> dict[str, str]:
@@ -113,33 +135,100 @@ def get_openapi() -> ResponseReturnValue:
 @api.get("/session")
 @operation(tag="Session", response=SessionOut, session="optional")
 def get_session() -> ResponseReturnValue:
-    """Return the CSRF token and assessment, creating the session on first visit.
+    """Return the CSRF token and the signed-in teacher, creating the session on first visit.
 
     Without a cookie that names a live session, this creates an anonymous session and
     sets the `studio_session` cookie (HttpOnly, SameSite=Strict). `csrfToken` stays the
-    same for the session: send it as `X-CSRF-Token` on every write. `assessment` is
-    `null` until the session creates one.
+    same for the session: send it as `X-CSRF-Token` on every write. `teacher` is `null`
+    until a teacher signs in.
     """
     current = _current_session()
     token = None
     with write_transaction() if current is None else read_transaction() as conn:
         if current is None:
             token, current = create_session(conn)
-        owned = assessments.session_assessment(conn, current.id)
-    response = _json(SessionOut(csrf_token=current.csrf_token, assessment=owned))
+        teacher = (
+            None if current.teacher_id is None else accounts.get_teacher(conn, current.teacher_id)
+        )
+    response = _json(SessionOut(csrf_token=current.csrf_token, teacher=teacher))
     if token is not None:
         _set_cookie(response, token)
     return response
 
 
-@api.delete("/session")
-@operation(tag="Session", statuses=(204,))
-def end_session() -> ResponseReturnValue:
-    """Delete the session and everything it owns.
+@api.post("/auth/register")
+@operation(
+    tag="Session",
+    request=CredentialsIn,
+    response=SessionOut,
+    statuses=(201,),
+    session="required",
+    errors=("email_taken",),
+)
+def register() -> ResponseReturnValue:
+    """Create a teacher account and sign in to it.
 
-    The cookie is left alone: a delayed response must not expire the cookie of a
-    session created since. The stale cookie names no session, so the next
-    `GET /session` starts a new one and replaces it. A second delete answers
+    The email is stored lower-cased without surrounding spaces; the password (8 to 128
+    characters) only as a Werkzeug scrypt hash. Signing in replaces the session: the
+    response sets a new `studio_session` cookie and carries the new `csrfToken`, and the
+    old token stops working. An email that already has an account answers
+    `409 email_taken`.
+    """
+    session_id = _session_id()
+    data = _parse(CredentialsIn)
+    password_hash = accounts.hash_password(data.password)  # slow: before the write lock
+    with write_transaction() as conn:
+        teacher_id = accounts.create_teacher(conn, data.email, password_hash)
+        token, current = replace_session(conn, session_id, teacher_id)
+        teacher = accounts.get_teacher(conn, teacher_id)
+    return _signed_in(token, current, teacher, 201)
+
+
+@api.post("/auth/login")
+@operation(
+    tag="Session",
+    request=CredentialsIn,
+    response=SessionOut,
+    session="required",
+    errors=("invalid_credentials", "too_many_attempts"),
+)
+def login() -> ResponseReturnValue:
+    """Sign in as a teacher.
+
+    A wrong password and an unknown email get the same `401 invalid_credentials`. After
+    five failures for one email within 15 minutes this answers `429 too_many_attempts`,
+    even for the right password, until the oldest failure is 15 minutes old; the count is
+    kept in the server process's memory. Success replaces the session as
+    `POST /auth/register` does.
+    """
+    session_id = _session_id()
+    data = _parse(CredentialsIn)
+    throttle: LoginThrottle = current_app.extensions[THROTTLE_KEY]
+    throttle.check(data.email)
+    try:
+        with read_transaction() as conn:  # scrypt is slow: check outside the write lock
+            teacher_id, checked = accounts.verify_password(conn, data.email, data.password)
+        with write_transaction() as conn:
+            # A password reset committed since the check makes the password wrong.
+            accounts.confirm_password_hash(conn, teacher_id, checked)
+            token, current = replace_session(conn, session_id, teacher_id)
+            teacher = accounts.get_teacher(conn, teacher_id)
+    except ApiError as error:
+        if error.code == "invalid_credentials":
+            throttle.failed(data.email)
+        raise
+    throttle.succeeded(data.email)
+    return _signed_in(token, current, teacher, 200)
+
+
+@api.post("/auth/logout")
+@operation(tag="Session", statuses=(204,), session="required")
+def logout() -> ResponseReturnValue:
+    """Sign out: delete the session.
+
+    The teacher's assessments stay. The cookie is left alone: a delayed response must not
+    expire the cookie of a session created since. The stale cookie names no session, so
+    the next `GET /session` starts a new, anonymous one. A second sign-out answers
     `403 csrf_failed`.
     """
     session_id = _session_id()
@@ -166,26 +255,52 @@ def get_example() -> ResponseReturnValue:
     )
 
 
+@api.get("/assessments")
+@operation(tag="Assessments", response=AssessmentListOut)
+def list_assessments() -> ResponseReturnValue:
+    """List the signed-in teacher's assessments, newest first.
+
+    Each carries what deleting it would remove: its questions, the answered ones among
+    them (a skip carries no answer) and the recorded decisions.
+    """
+    teacher_id = _teacher_id()
+    with read_transaction() as conn:
+        return _json(assessments.list_assessments(conn, teacher_id))
+
+
+@api.delete("/assessments/<uuid:assessment_id>")
+@operation(tag="Assessments", statuses=(204,))
+def delete_assessment(assessment_id: UUID) -> ResponseReturnValue:
+    """Delete an assessment with its goals, questions, answers and decisions, in any state.
+
+    An id that does not exist or belongs to another teacher answers `404`, so a repeated
+    delete does too.
+    """
+    teacher_id = _teacher_id()
+    with write_transaction() as conn:
+        assessments.delete_assessment(conn, teacher_id, assessment_id)
+    return Response(status=204)
+
+
 @api.put("/assessments/<uuid:assessment_id>")
 @operation(
     tag="Setup",
     request=AssessmentIn,
     response=AssessmentOut,
     statuses=(201, 200),
-    errors=("assessment_exists",),
 )
 def put_assessment(assessment_id: UUID) -> ResponseReturnValue:
-    """Create the session's assessment, or return it again on a replay.
+    """Create one of the teacher's assessments, or return it again on a replay.
 
     The client picks the id, a random UUID. A new assessment answers `201` in `setup` at
-    revision 1. Repeating the request (same id, same session, valid body) answers `200`
-    with what is stored now, in any state, whatever the body says. An id another session
+    revision 1. Repeating the request (same id, same teacher, valid body) answers `200`
+    with what is stored now, in any state, whatever the body says. An id another teacher
     holds answers `404`.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(AssessmentIn)
     with write_transaction() as conn:
-        result, created = assessments.create_assessment(conn, session_id, assessment_id, data)
+        result, created = assessments.create_assessment(conn, teacher_id, assessment_id, data)
     return _json(result, 201 if created else 200)
 
 
@@ -197,9 +312,9 @@ def get_assessment(assessment_id: UUID) -> ResponseReturnValue:
     Goals and questions (empty before approval) are in position order, answers in the
     order of their question's position.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     with read_transaction() as conn:
-        return _json(assessments.get_assessment(conn, session_id, assessment_id))
+        return _json(assessments.get_assessment(conn, teacher_id, assessment_id))
 
 
 @api.put("/assessments/<uuid:assessment_id>/setup")
@@ -216,10 +331,10 @@ def put_setup(assessment_id: UUID) -> ResponseReturnValue:
     Replaces the title, file name, source text and all goals. The revision goes up by one
     and the goals get new ids, so drafts made earlier no longer apply.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(SetupIn)
     with write_transaction() as conn:
-        return _json(assessments.edit_setup(conn, session_id, assessment_id, data))
+        return _json(assessments.edit_setup(conn, teacher_id, assessment_id, data))
 
 
 @api.post("/assessments/<uuid:assessment_id>/drafts")
@@ -239,10 +354,10 @@ def post_drafts(assessment_id: UUID) -> ResponseReturnValue:
     Otherwise the mode is `manual` with no questions: there is no live question
     generation, so the client writes them.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(DraftsIn)
     with read_transaction() as conn:
-        return _json(questions.draft_questions(conn, session_id, assessment_id, data))
+        return _json(questions.draft_questions(conn, teacher_id, assessment_id, data))
 
 
 @api.put("/assessments/<uuid:assessment_id>/interview")
@@ -265,10 +380,10 @@ def put_interview(assessment_id: UUID) -> ResponseReturnValue:
     least one question. Source lines are counted after turning CRLF and CR into LF; a
     final newline adds none.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(InterviewIn)
     with write_transaction() as conn:
-        return _json(questions.approve_questions(conn, session_id, assessment_id, data))
+        return _json(questions.approve_questions(conn, teacher_id, assessment_id, data))
 
 
 @api.put("/assessments/<uuid:assessment_id>/answers/<uuid:question_id>")
@@ -280,10 +395,10 @@ def put_answer(assessment_id: UUID, question_id: UUID) -> ResponseReturnValue:
     exactly `""` (`422` on `text` otherwise). A question that is not part of the
     assessment answers `404`. The last write wins: answers carry no revision.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(AnswerIn)
     with write_transaction() as conn:
-        return _json(interview.save_answer(conn, session_id, assessment_id, question_id, data))
+        return _json(interview.save_answer(conn, teacher_id, assessment_id, question_id, data))
 
 
 @api.put("/assessments/<uuid:assessment_id>/completion")
@@ -301,10 +416,10 @@ def put_completion(assessment_id: UUID) -> ResponseReturnValue:
     `false` while questions have no answer, it answers `409 unanswered_questions` and
     changes nothing.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(CompletionIn)
     with write_transaction() as conn:
-        return _json(interview.complete_interview(conn, session_id, assessment_id, data))
+        return _json(interview.complete_interview(conn, teacher_id, assessment_id, data))
 
 
 @api.get("/assessments/<uuid:assessment_id>/report")
@@ -319,9 +434,9 @@ def get_report(assessment_id: UUID) -> ResponseReturnValue:
     question's position. The report exists only after completion, when every question
     has an answer (answered or skipped).
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     with read_transaction() as conn:
-        return _json(report.get_report(conn, session_id, assessment_id))
+        return _json(report.get_report(conn, teacher_id, assessment_id))
 
 
 @api.put("/assessments/<uuid:assessment_id>/reviews/<uuid:goal_id>")
@@ -336,7 +451,7 @@ def put_review(assessment_id: UUID, goal_id: UUID) -> ResponseReturnValue:
     a note that is not only whitespace. A goal that is not part of the assessment answers
     `404`. The response lists the citations in the order of their question's position.
     """
-    session_id = _session_id()
+    teacher_id = _teacher_id()
     data = _parse(ReviewIn)
     with write_transaction() as conn:
-        return _json(report.save_review(conn, session_id, assessment_id, goal_id, data))
+        return _json(report.save_review(conn, teacher_id, assessment_id, goal_id, data))

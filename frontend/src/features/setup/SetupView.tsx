@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
 import { flushSync } from 'react-dom'
 import {
   ApiError,
@@ -62,6 +68,11 @@ interface Props {
     drafted: Pick<Assessment, 'id' | 'revision'>,
     drafts: Drafts,
   ) => void
+  /**
+   * A replayed create found its assessment changed elsewhere: the shell opens
+   * it by `id` (the conflict that follows reloads it).
+   */
+  onCreatedElsewhere?: (id: string) => void
 }
 
 export function SetupView({
@@ -70,6 +81,7 @@ export function SetupView({
   discardsQuestions = false,
   onStored,
   onDrafted,
+  onCreatedElsewhere,
 }: Props) {
   // One id per setup: a retried create reuses it, even with other content,
   // so the server answers a replay with what it stored under that id.
@@ -133,6 +145,14 @@ export function SetupView({
     if (conflictMerges > 0) firstNoticeRef.current?.focus()
   }, [conflictMerges])
   const { run, pending: busy, error, clearError } = useAction()
+  // A late answer must not move a teacher who has left this form.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const fields = useFieldErrors(
     error,
     (field) =>
@@ -212,6 +232,7 @@ export function SetupView({
           if (!sent.some((setup) => sameSetup(setup, created))) {
             // A create is answered with its own input, so this one stored nothing.
             setCreatedFrom(createdFrom)
+            if (mounted.current) onCreatedElsewhere?.(created.id)
             throw new ApiError(
               409,
               'stale_revision',

@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -8,15 +8,12 @@ import {
   completeInterview,
   createAssessment,
   draftQuestions,
-  endSession,
   getExample,
   getReport,
   getSession,
   saveAnswer,
   type Answer,
-  type Drafts,
 } from './api'
-import { readEntered } from './enteredStorage'
 import {
   ASSESSMENT_ID,
   drafts,
@@ -28,12 +25,11 @@ import {
   Q3,
   questions,
 } from './test/fixtures'
-import { freshSession, sessionIn } from './test/session'
+import { at, freshSession, SIGNED_IN, sessionIn } from './test/session'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
   getSession: vi.fn(),
-  endSession: vi.fn(),
   getExample: vi.fn(),
   getAssessment: vi.fn(),
   createAssessment: vi.fn(),
@@ -67,6 +63,7 @@ afterEach(() => {
 
 describe('App', () => {
   it('announces that it is loading while the session is pending', () => {
+    at('/assessments/new')
     vi.mocked(getSession).mockReturnValue(new Promise(() => {}))
 
     render(<App />)
@@ -75,9 +72,10 @@ describe('App', () => {
   })
 
   it('shows an alert on failure and recovers when retried', async () => {
+    at('/assessments/new')
     vi.mocked(getSession)
       .mockRejectedValueOnce(offline())
-      .mockResolvedValueOnce({ csrfToken: 't', assessment: null })
+      .mockResolvedValueOnce(SIGNED_IN)
     vi.mocked(getExample).mockResolvedValue(example)
     const user = userEvent.setup()
 
@@ -109,7 +107,9 @@ describe('App', () => {
     )
     expect(currentStep()).toHaveTextContent('Teacher prepares')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    expect(
+      screen.getByRole('link', { name: 'Your assessments' }),
+    ).toHaveAttribute('href', '/assessments')
     // The first screen tells the whole way through before anything starts.
     expect(
       screen.getByText(/hand the device to the student/, {
@@ -173,7 +173,7 @@ describe('App', () => {
     // The teacher still holds the device.
     expect(screen.getByText('Teacher')).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Start over' }),
+      screen.queryByRole('link', { name: 'Your assessments' }),
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Start interview' }))
@@ -210,55 +210,6 @@ describe('App', () => {
     expect(draftQuestions).toHaveBeenCalledWith(ASSESSMENT_ID, 4)
   })
 
-  it('starts over after confirmation with a fresh session', async () => {
-    sessionIn(makeAssessment({ title: 'Stored title' }))
-    vi.mocked(endSession).mockResolvedValue()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-    await screen.findByDisplayValue('Stored title')
-
-    vi.mocked(getSession).mockResolvedValue({
-      csrfToken: 't',
-      assessment: null,
-    })
-    vi.mocked(getExample).mockResolvedValue(example)
-    await user.click(screen.getByRole('button', { name: 'Start over' }))
-
-    expect(confirm).toHaveBeenCalledOnce()
-    expect(endSession).toHaveBeenCalledOnce()
-    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('Stored title')).not.toBeInTheDocument()
-  })
-
-  it('forgets the remembered step once starting over succeeds', async () => {
-    sessionIn(makeAssessment({ title: 'Stored title' }))
-    vi.mocked(endSession).mockResolvedValue()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-    await screen.findByDisplayValue('Stored title')
-    expect(readEntered(ASSESSMENT_ID)).toBe('setup')
-
-    freshSession()
-    await user.click(screen.getByRole('button', { name: 'Start over' }))
-
-    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
-    expect(readEntered(ASSESSMENT_ID)).toBeNull()
-  })
-
-  it('keeps everything when starting over is cancelled', async () => {
-    freshSession()
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.click(await screen.findByRole('button', { name: 'Start over' }))
-
-    expect(endSession).not.toHaveBeenCalled()
-    expect(screen.getByDisplayValue(example.title)).toBeInTheDocument()
-  })
-
   it('goes straight to the questions after a reload in the interview', async () => {
     sessionIn(makeAssessment({ state: 'interview', revision: 2, questions }))
 
@@ -270,7 +221,7 @@ describe('App', () => {
     expect(currentStep()).toHaveTextContent('Student answers')
     expect(screen.getByText('Student')).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Start over' }),
+      screen.queryByRole('link', { name: 'Your assessments' }),
     ).not.toBeInTheDocument()
   })
 
@@ -332,7 +283,9 @@ describe('App', () => {
     ).toHaveFocus()
     expect(currentStep()).toHaveTextContent('Teacher decides')
     expect(screen.getByText('Teacher')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    expect(
+      screen.getByRole('link', { name: 'Your assessments' }),
+    ).toBeInTheDocument()
     // The report loads after its heading is shown.
     expect(
       await screen.findByRole('list', { name: 'Teacher decisions' }),
@@ -403,68 +356,5 @@ describe('App', () => {
     expect(screen.getByText('Student')).toBeInTheDocument()
     expect(screen.getByText(CONFLICT_NOTICE)).toHaveAttribute('role', 'status')
     expect(saveAnswer).toHaveBeenCalledOnce()
-  })
-
-  it('ignores a response that belongs to the session before Start over', async () => {
-    sessionIn(makeAssessment({ title: 'Stored title' }))
-    let releaseDrafts: (value: Drafts) => void = () => {}
-    vi.mocked(draftQuestions).mockReturnValue(
-      new Promise((resolve) => (releaseDrafts = resolve)),
-    )
-    vi.mocked(endSession).mockResolvedValue()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-    await user.click(
-      await screen.findByRole('button', { name: 'Review question drafts' }),
-    )
-
-    freshSession()
-    await user.click(screen.getByRole('button', { name: 'Start over' }))
-    expect(await screen.findByDisplayValue(example.title)).toBeInTheDocument()
-    await act(async () => releaseDrafts({ mode: 'offline', questions: drafts }))
-
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
-    ).toBeInTheDocument()
-    expect(screen.getByDisplayValue(example.title)).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('Stored title')).not.toBeInTheDocument()
-  })
-
-  it('sends one DELETE however often Start over is clicked', async () => {
-    freshSession()
-    vi.mocked(endSession).mockReturnValue(new Promise(() => {}))
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.dblClick(
-      await screen.findByRole('button', { name: 'Start over' }),
-    )
-
-    expect(endSession).toHaveBeenCalledOnce()
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
-  })
-
-  it('does not offer Start over while a write is in flight', async () => {
-    sessionIn(makeAssessment())
-    vi.mocked(draftQuestions).mockResolvedValue({
-      mode: 'offline',
-      questions: drafts,
-    })
-    vi.mocked(approveQuestions).mockReturnValue(new Promise(() => {}))
-    const user = userEvent.setup()
-    render(<App />)
-    await user.click(
-      await screen.findByRole('button', { name: 'Review question drafts' }),
-    )
-
-    await user.click(
-      await screen.findByRole('button', {
-        name: 'Approve and start interview',
-      }),
-    )
-
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
   })
 })

@@ -25,7 +25,6 @@ import { sessionIn } from './test/session'
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
   getSession: vi.fn(),
-  endSession: vi.fn(),
   getExample: vi.fn(),
   getAssessment: vi.fn(),
   draftQuestions: vi.fn(),
@@ -104,9 +103,9 @@ describe('App when an in-place reload lands in the other role’s state', () => 
       screen.queryByRole('button', { name: 'Save decision' }),
     ).not.toBeInTheDocument()
     expect(getReport).not.toHaveBeenCalled()
-    // The student still holds the device: deleting everything is not offered.
+    // The student still holds the device: the way to the dashboard is hidden.
     expect(
-      screen.queryByRole('button', { name: 'Start over' }),
+      screen.queryByRole('link', { name: 'Your assessments' }),
     ).not.toBeInTheDocument()
 
     await user.click(
@@ -115,7 +114,9 @@ describe('App when an in-place reload lands in the other role’s state', () => 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Evidence report' }),
     ).toHaveFocus()
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    expect(
+      screen.getByRole('link', { name: 'Your assessments' }),
+    ).toBeInTheDocument()
   })
 
   it('asks the teacher to hand the device over before showing a question', async () => {

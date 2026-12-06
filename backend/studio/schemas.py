@@ -1,5 +1,6 @@
 """Request and response models: camelCase JSON, snake_case Python, field limits."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -59,6 +60,29 @@ SourceText = Annotated[
     AfterValidator(_not_blank),
 ]
 
+_EMAIL_SHAPE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _email(value: str) -> str:
+    """Compare emails without case or surrounding spaces; check only the rough shape."""
+    normalized = value.strip().lower()
+    if not _EMAIL_SHAPE.fullmatch(normalized):
+        raise ValueError("Enter an email address such as name@school.org.")
+    return normalized
+
+
+Email = Annotated[
+    str,
+    StringConstraints(max_length=254),
+    AfterValidator(_email),
+    Field(description="Compared without case or surrounding spaces; shaped name@domain.tld."),
+]
+Password = Annotated[
+    str,
+    StringConstraints(min_length=8, max_length=128),
+    Field(description="Stored only as a scrypt hash; never returned or logged."),
+]
+
 
 class ApiModel(BaseModel):
     """Base for every model: camelCase on the wire, unknown fields rejected."""
@@ -96,7 +120,8 @@ def _plain_message(problem: ErrorDetails) -> str:
     if kind == "extra_forbidden":
         return "This field is not allowed."
     if kind == "string_too_short":
-        return "Enter some text."
+        minimum = context["min_length"]
+        return "Enter some text." if minimum == 1 else f"Use at least {minimum} characters."
     if kind == "string_too_long":
         return f"Use at most {context['max_length']} characters."
     if kind == "too_short":
@@ -137,6 +162,11 @@ class SetupIn(AssessmentIn):
     revision: int
 
 
+class CredentialsIn(RequestModel):
+    email: Email
+    password: Password
+
+
 class HealthOut(ApiModel):
     status: Literal["ok"]
 
@@ -148,15 +178,14 @@ class ExampleOut(ApiModel):
     goals: list[GoalIn]
 
 
-class AssessmentRef(ApiModel):
+class TeacherOut(ApiModel):
     id: UUID
-    state: State
-    revision: int
+    email: str
 
 
 class SessionOut(ApiModel):
     csrf_token: str
-    assessment: AssessmentRef | None
+    teacher: TeacherOut | None
 
 
 class GoalOut(ApiModel):
@@ -193,6 +222,21 @@ class AssessmentOut(ApiModel):
     goals: list[GoalOut]
     questions: list[QuestionOut]
     answers: list[AnswerOut]
+
+
+class AssessmentSummary(ApiModel):
+    id: UUID
+    title: str
+    state: State
+    revision: int
+    created_at: datetime
+    question_count: int
+    answer_count: int  # answered questions; a skip carries no answer
+    decision_count: int
+
+
+class AssessmentListOut(ApiModel):
+    assessments: list[AssessmentSummary]
 
 
 class DraftQuestion(RequestModel):

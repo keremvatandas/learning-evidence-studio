@@ -4,10 +4,14 @@ import {
   ApiError,
   completeInterview,
   createAssessment,
-  endSession,
+  deleteAssessment,
   getExample,
   getHealth,
   getSession,
+  listAssessments,
+  login,
+  logout,
+  register,
   saveAnswer,
   saveReview,
   saveSetup,
@@ -90,7 +94,7 @@ describe('CSRF protection', () => {
 
   it('shares one in-flight session request between callers', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ csrfToken: 'only', assessment: null }),
+      jsonResponse({ csrfToken: 'only', teacher: null }),
     )
 
     const [first, second] = await Promise.all([getSession(), getSession()])
@@ -109,7 +113,7 @@ describe('CSRF protection', () => {
       const session = cookie ?? `replacement-${++created}`
       await new Promise((resolve) => setTimeout(resolve, 0))
       cookie = session
-      return jsonResponse({ csrfToken: session, assessment: null })
+      return jsonResponse({ csrfToken: session, teacher: null })
     })
 
     const [first, second] = await Promise.all([
@@ -138,9 +142,7 @@ describe('CSRF protection', () => {
             ),
           ),
       )
-      .mockResolvedValueOnce(
-        jsonResponse({ csrfToken: 't2', assessment: null }),
-      )
+      .mockResolvedValueOnce(jsonResponse({ csrfToken: 't2', teacher: null }))
 
     const first = getSession()
     const second = secondTab.getSession()
@@ -196,7 +198,7 @@ describe('CSRF protection', () => {
   it('sends the token from getSession on every write', async () => {
     fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+        jsonResponse({ csrfToken: 'token-1', teacher: null }),
       )
       .mockResolvedValueOnce(jsonResponse({ state: 'review', revision: 3 }))
 
@@ -216,7 +218,7 @@ describe('CSRF protection', () => {
   it('does not send the token on reads', async () => {
     fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+        jsonResponse({ csrfToken: 'token-1', teacher: null }),
       )
       .mockResolvedValueOnce(jsonResponse({ status: 'ok' }))
 
@@ -227,20 +229,93 @@ describe('CSRF protection', () => {
     expect(new Headers(init?.headers).has('X-CSRF-Token')).toBe(false)
   })
 
-  it('ends the session with DELETE and accepts the empty 204', async () => {
+  it('signs out with POST, then sends no token until the next session load', async () => {
     fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({ csrfToken: 'token-1', assessment: null }),
+        jsonResponse({ csrfToken: 'token-1', teacher: null }),
       )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
 
     await getSession()
-    await expect(endSession()).resolves.toBeUndefined()
+    await expect(logout()).resolves.toBeUndefined()
+    await deleteAssessment(ID)
 
     const [url, init] = fetchMock.mock.calls[1]
-    expect(url).toBe('/api/session')
-    expect(init?.method).toBe('DELETE')
+    expect(url).toBe('/api/auth/logout')
+    expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('token-1')
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[2]
+    expect(deleteUrl).toBe(`/api/assessments/${ID}`)
+    expect(deleteInit?.method).toBe('DELETE')
+    expect(new Headers(deleteInit?.headers).has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('signs in under the session lock and keeps the new token', async () => {
+    const lock = vi.spyOn(navigator.locks, 'request')
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'anonymous', teacher: null }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          csrfToken: 'signed-in',
+          teacher: { id: 't', email: 'ada@example.com' },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ state: 'review', revision: 3 }))
+
+    await getSession()
+    lock.mockClear()
+    await login('ada@example.com', 'correct horse')
+    expect(lock).toHaveBeenCalledOnce()
+    await completeInterview(ID, 2)
+
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/auth/login')
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('anonymous')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: 'ada@example.com',
+      password: 'correct horse',
+    })
+    expect(lock).toHaveBeenLastCalledWith(
+      'learning-evidence-studio:session',
+      expect.any(Function),
+    )
+    const [, write] = fetchMock.mock.calls[2]
+    expect(new Headers(write?.headers).get('X-CSRF-Token')).toBe('signed-in')
+  })
+
+  it.each([
+    ['login', login, '/api/auth/login'],
+    ['register', register, '/api/auth/register'],
+  ])('holds back a session load until %s answers', async (_, signIn, path) => {
+    let answer: (response: Response) => void = () => {}
+    fetchMock
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce(
+        jsonResponse({ csrfToken: 'after', teacher: null }),
+      )
+
+    const signingIn = signIn('ada@example.com', 'correct horse')
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    const loading = getSession()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][0]).toBe(path)
+    answer(jsonResponse({ csrfToken: 'signed-in', teacher: null }))
+    await signingIn
+    await loading
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/session')
+  })
+
+  it('lists the assessments out of their envelope', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ assessments: [{ id: ID }] }))
+
+    await expect(listAssessments()).resolves.toEqual([{ id: ID }])
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/assessments')
   })
 })
 

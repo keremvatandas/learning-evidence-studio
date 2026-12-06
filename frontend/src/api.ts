@@ -23,15 +23,28 @@ export interface Health {
   status: string
 }
 
-export interface AssessmentRef {
+export interface Teacher {
   id: string
-  state: AssessmentState
-  revision: number
+  email: string
 }
 
 export interface Session {
   csrfToken: string
-  assessment: AssessmentRef | null
+  /** Null until a teacher signs in. */
+  teacher: Teacher | null
+}
+
+/** One row of "Your assessments", with what deleting it removes. */
+export interface AssessmentSummary {
+  id: string
+  title: string
+  state: AssessmentState
+  revision: number
+  createdAt: string
+  questionCount: number
+  /** Answered questions; a skip carries no answer. */
+  answerCount: number
+  decisionCount: number
 }
 
 export interface GoalText {
@@ -186,15 +199,23 @@ function lockUnavailableMessage(): string {
   return `This address is not a secure context, so the browser offers no Web Locks: open ${local.origin} on this computer, or serve the app over HTTPS.`
 }
 
-async function loadSession(): Promise<Session> {
+const SESSION_LOCK = 'learning-evidence-studio:session'
+
+/**
+ * Run `task` while no other request that loads or replaces the session runs,
+ * in any tab. Tabs share cookies: a GET /session sent with the old cookie
+ * during a sign-in would create a session whose cookie replaces the new one.
+ * Every waiter is bounded by REQUEST_TIMEOUT_MS.
+ */
+async function withSessionLock<T>(task: () => Promise<T>): Promise<T> {
   if (!navigator.locks) {
     throw new ApiError(0, 'session_lock_unavailable', lockUnavailableMessage())
   }
-  // Tabs share cookies. Wait for the previous GET to apply Set-Cookie before
-  // dispatching another one, including on the first visit and after a reset.
-  // Every tab waits on this lock; REQUEST_TIMEOUT_MS keeps it from being held
-  // forever.
-  return navigator.locks.request('learning-evidence-studio:session', () =>
+  return navigator.locks.request(SESSION_LOCK, task)
+}
+
+function loadSession(): Promise<Session> {
+  return withSessionLock(() =>
     request<Session>('/session', { cache: 'no-store' }),
   )
 }
@@ -211,9 +232,44 @@ export function getSession(): Promise<Session> {
   return pendingSession
 }
 
-export async function endSession(): Promise<void> {
-  await request<void>('/session', { method: 'DELETE' })
+/** Sign in; the server replaces the session, so its new token is kept. */
+export function login(email: string, password: string): Promise<Session> {
+  return signIn('/auth/login', email, password)
+}
+
+/** Create a teacher account and sign in to it. */
+export function register(email: string, password: string): Promise<Session> {
+  return signIn('/auth/register', email, password)
+}
+
+async function signIn(
+  path: string,
+  email: string,
+  password: string,
+): Promise<Session> {
+  const session = await withSessionLock(() =>
+    write<Session>(path, 'POST', { email, password }),
+  )
+  csrfToken = session.csrfToken
+  return session
+}
+
+/** Sign out; the next getSession() starts an anonymous session. */
+export async function logout(): Promise<void> {
+  await request<void>('/auth/logout', { method: 'POST' })
   csrfToken = null
+}
+
+export async function listAssessments(): Promise<AssessmentSummary[]> {
+  const body = await request<{ assessments: AssessmentSummary[] }>(
+    '/assessments',
+  )
+  return body.assessments
+}
+
+/** Deletes the assessment and everything in it; a second delete answers 404. */
+export function deleteAssessment(id: string): Promise<void> {
+  return request<void>(`/assessments/${id}`, { method: 'DELETE' })
 }
 
 export function getExample(): Promise<Example> {
@@ -297,7 +353,7 @@ export function saveReview(
 }
 
 /**
- * No request may hang: a pending load keeps Start over disabled, a pending
+ * No request may hang: a pending load keeps the page busy, a pending
  * write keeps its form locked, and the session load holds a lock every tab
  * waits on. Every write is safe to retry after a lost response.
  */

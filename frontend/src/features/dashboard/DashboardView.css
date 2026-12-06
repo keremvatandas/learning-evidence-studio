@@ -1,0 +1,24 @@
+.dashboard-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dashboard-item__title {
+  font-family: var(--font-heading);
+  font-size: 1.375rem;
+}
+
+.dashboard-empty {
+  margin-top: var(--space-5);
+}

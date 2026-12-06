@@ -8,10 +8,12 @@ import {
   draftQuestions,
   getAssessment,
   getSession,
+  listAssessments,
   saveSetup,
   type Assessment,
 } from './api'
 import { ASSESSMENT_ID, drafts, example, makeAssessment } from './test/fixtures'
+import { navigate } from './router'
 import { freshSession, loadApplied, sessionIn } from './test/session'
 import { editTitle, offline, offlineDrafts, review } from './test/setup'
 
@@ -23,6 +25,7 @@ vi.mock('./api', async (importOriginal) => ({
   createAssessment: vi.fn(),
   saveSetup: vi.fn(),
   draftQuestions: vi.fn(),
+  listAssessments: vi.fn(),
 }))
 
 const CONFLICT_NOTICE =
@@ -134,7 +137,8 @@ describe('App while the teacher edits the setup', () => {
     await user.click(screen.getByRole('button', review))
     await screen.findByRole('alert')
 
-    sessionIn(changed)
+    // Still at /assessments/new: only the server's answer is mocked.
+    vi.mocked(getAssessment).mockResolvedValue(changed)
     await user.click(screen.getByRole('button', review))
     await vi.waitFor(() => expect(getAssessment).toHaveBeenCalledOnce())
     await loadApplied()
@@ -176,7 +180,7 @@ describe('App while the teacher edits the setup', () => {
       user: ReturnType<typeof userEvent.setup>,
       stored: Assessment,
     ) {
-      sessionIn(stored)
+      vi.mocked(getAssessment).mockResolvedValue(stored)
       await user.click(screen.getByRole('button', review))
       await vi.waitFor(() => expect(getAssessment).toHaveBeenCalledOnce())
       await loadApplied()
@@ -303,7 +307,6 @@ describe('App while the teacher edits the setup', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach')
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited')
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeDisabled()
 
     // Meanwhile another tab saved the setup; the retry loads it in place.
     sessionIn(makeAssessment({ revision: 2 }))
@@ -312,7 +315,7 @@ describe('App while the teacher edits the setup', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
     )
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited')
-    expect(screen.getByRole('button', { name: 'Start over' })).toBeEnabled()
+    await loadApplied()
     await user.click(screen.getByRole('button', review))
 
     expect(saveSetup).toHaveBeenLastCalledWith(ASSESSMENT_ID, 2, {
@@ -363,5 +366,110 @@ describe('App when a setup save answers after the page was reloaded', () => {
       ...example,
       title: 'Edited',
     })
+  })
+})
+
+describe('App when a replayed create on the new address conflicts', () => {
+  it('opens a replayed create that another tab changed from the new address', async () => {
+    const theirs = 'print(1)\n'
+    const changed = makeAssessment({
+      title: 'Mine',
+      sourceText: theirs,
+      revision: 2,
+    })
+    freshSession()
+    vi.mocked(createAssessment)
+      .mockRejectedValueOnce(offline())
+      .mockResolvedValueOnce(changed)
+    vi.mocked(getAssessment).mockResolvedValue(changed)
+    vi.mocked(draftQuestions).mockResolvedValue(offlineDrafts)
+    const user = userEvent.setup()
+    render(<App />)
+    await editTitle(user, 'Mine')
+    await user.click(screen.getByRole('button', review))
+    await screen.findByRole('alert')
+
+    await user.click(screen.getByRole('button', review))
+
+    await vi.waitFor(() =>
+      expect(location.pathname).toBe(`/assessments/${ASSESSMENT_ID}`),
+    )
+    await vi.waitFor(() =>
+      expect(getAssessment).toHaveBeenCalledWith(ASSESSMENT_ID),
+    )
+    await loadApplied()
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Mine')
+    expect(screen.getByRole('textbox', { name: 'Source text' })).toHaveValue(
+      theirs,
+    )
+    await user.click(screen.getByRole('button', review))
+    expect(draftQuestions).toHaveBeenCalledWith(ASSESSMENT_ID, 2)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: review.name }),
+    ).toBeInTheDocument()
+  })
+
+  it('stays where the teacher went when a replayed create answers late', async () => {
+    freshSession()
+    let answer: (stored: Assessment) => void = () => {}
+    vi.mocked(createAssessment)
+      .mockRejectedValueOnce(offline())
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    vi.mocked(listAssessments).mockResolvedValue([])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await editTitle(user, 'Mine')
+    await user.click(screen.getByRole('button', review))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', review))
+
+    await user.click(screen.getByRole('link', { name: 'Your assessments' }))
+    await screen.findByRole('heading', { level: 1, name: 'Your assessments' })
+    // Another tab changed it meanwhile, so the replay is a conflict.
+    await act(async () =>
+      answer(makeAssessment({ title: 'Theirs', revision: 2 })),
+    )
+
+    expect(location.pathname).toBe('/assessments')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Your assessments' }),
+    ).toBeInTheDocument()
+  })
+
+  it('stays on the assessment opened while a replayed create was pending', async () => {
+    const other = makeAssessment({
+      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      title: 'Second',
+    })
+    freshSession()
+    let answer: (stored: Assessment) => void = () => {}
+    vi.mocked(createAssessment)
+      .mockRejectedValueOnce(offline())
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    vi.mocked(getAssessment).mockImplementation(async (id) => {
+      if (id !== other.id) throw new Error(`loaded ${id}`)
+      return other
+    })
+    vi.mocked(saveSetup).mockReturnValue(new Promise(() => {}))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<App />)
+    await editTitle(user, 'Mine')
+    await user.click(screen.getByRole('button', review))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', review))
+
+    // The replay answers (changed elsewhere) before the new page is shown.
+    await act(async () => {
+      navigate(`/assessments/${other.id}`)
+      answer(makeAssessment({ title: 'Theirs', revision: 2 }))
+    })
+
+    expect(await screen.findByDisplayValue('Second')).toBeInTheDocument()
+    expect(location.pathname).toBe(`/assessments/${other.id}`)
+    await editTitle(user, 'Second edited')
+    await user.click(screen.getByRole('button', review))
+    expect(vi.mocked(saveSetup).mock.calls[0][0]).toBe(other.id)
   })
 })

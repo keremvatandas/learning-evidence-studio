@@ -53,6 +53,24 @@ def test_index_is_served_without_caching(ui_client: FlaskClient) -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/login",
+        "/assessments",
+        "/assessments/new",
+        "/assessments/0b5c3f4e-8f9a-4d2b-9c1e-7a6b5c4d3e2f",
+    ],
+)
+def test_the_uis_own_addresses_serve_the_index(ui_client: FlaskClient, path: str) -> None:
+    response = ui_client.get(path)
+
+    assert response.status_code == 200
+    assert b"<title>Studio</title>" in response.data
+    assert response.headers["Cache-Control"] == "no-cache"
+    assert_security_headers(dict(response.headers))
+
+
+@pytest.mark.parametrize(
     ("name", "mimetype"),
     [("index-abc123.js", "text/javascript"), ("index-abc123.css", "text/css")],
 )
@@ -76,6 +94,7 @@ def test_hashed_assets_are_cached_for_a_year(
         "/assets/missing.js",
         "/index.html/../../secret.txt",
         "/elsewhere",
+        "/assessments/a/b",
     ],
 )
 def test_unknown_and_escaping_paths_are_plain_404s(ui_client: FlaskClient, path: str) -> None:

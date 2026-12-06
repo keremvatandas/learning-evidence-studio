@@ -14,14 +14,13 @@ from sqlalchemy.exc import OperationalError
 from werkzeug.test import TestResponse
 
 from studio.openapi import build_spec, operation_of
-from tests.conftest import approve_example, create_example, start_session
+from tests.conftest import anonymous_csrf, approve_example, create_example, start_session
 from tests.test_openapi import operations, resolve
 
 Start = Callable[[FlaskClient, dict[str, str]], dict[str, Any]]
 
 # How an existing test provokes each declared conflict: (start, revision to send).
 CONFLICTS: dict[tuple[str, str], tuple[Start, int]] = {
-    ("putAssessment", "assessment_exists"): (create_example, 0),
     ("putSetup", "invalid_state"): (approve_example, 2),
     ("putSetup", "stale_revision"): (create_example, 9),
     ("postDrafts", "invalid_state"): (approve_example, 2),
@@ -100,8 +99,13 @@ def test_a_journey_through_every_operation_matches_the_document(
     call("GET", "/api/health")
     assert call("GET", "/api/openapi.json") == spec
     session = call("GET", "/api/session")
-    assert session["assessment"] is None
+    assert session["teacher"] is None
     journey.csrf = {"X-CSRF-Token": session["csrfToken"]}
+    credentials = {"email": "journey@example.com", "password": "correct horse"}
+    journey.csrf = {"X-CSRF-Token": call("POST", "/api/auth/register", credentials)["csrfToken"]}
+    call("POST", "/api/auth/logout")
+    journey.csrf = {"X-CSRF-Token": call("GET", "/api/session")["csrfToken"]}
+    journey.csrf = {"X-CSRF-Token": call("POST", "/api/auth/login", credentials)["csrfToken"]}
     example = call("GET", "/api/example")
     url = f"/api/assessments/{uuid4()}"
     call("PUT", url, example)
@@ -122,7 +126,10 @@ def test_a_journey_through_every_operation_matches_the_document(
         f"{url}/reviews/{q1['goalId']}",
         {"decision": "sufficient", "note": "", "citedQuestionIds": [q1["id"]]},
     )
-    call("DELETE", "/api/session")
+    listed = call("GET", "/api/assessments")["assessments"]
+    assert [item["decisionCount"] for item in listed] == [1]
+    call("DELETE", url)
+    call("POST", "/api/auth/logout")
 
     assert journey.seen == {op["operationId"] for _, _, op in operations(spec)}
 
@@ -198,6 +205,17 @@ def _provoke(
     if (operation_id, code) in CONFLICTS:
         start, revision = CONFLICTS[operation_id, code]
         return _request(client, csrf, start(client, csrf), operation_id, revision)
+    credentials = {"email": f"{uuid4().hex}@example.com", "password": "wrong password"}
+    if code == "invalid_credentials":
+        return send(json=credentials)
+    if code == "too_many_attempts":
+        for _ in range(5):
+            send(json=credentials)
+        return send(json=credentials)
+    if code == "email_taken":
+        other = app.test_client()
+        other.post(url, json=credentials, headers=anonymous_csrf(other))
+        return send(json=credentials)
     if code == "bad_request":
         return send(data="{", content_type="application/json")
     if code == "request_entity_too_large":
@@ -206,11 +224,12 @@ def _provoke(
         return send(json={})
     if code == "csrf_failed":
         return client.open(url, method=method.upper(), json={})
-    if code == "not_found":
-        if "{" in path:  # a path id that is not a UUID
-            bad = "/api" + re.sub(r"\{\w+\}", "not-a-uuid", path, count=1)
-            return client.open(bad, method=method.upper(), headers=csrf, json={})
-        return app.test_client().open(url, method=method.upper())  # no session
+    if code == "not_found":  # a path id that is not a UUID
+        bad = "/api" + re.sub(r"\{\w+\}", "not-a-uuid", path, count=1)
+        return client.open(bad, method=method.upper(), headers=csrf, json={})
+    if code == "not_signed_in":
+        visitor = app.test_client()
+        return visitor.open(url, method=method.upper(), headers=anonymous_csrf(visitor), json={})
     faults = {"internal_error": RuntimeError("boom"), "busy": _busy()}
     if code in faults:
         # Every API request first looks up its session: fail it the way the database would.

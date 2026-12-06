@@ -4,35 +4,36 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Connection, Row, delete, insert, or_, select, update
+from sqlalchemy import Connection, Row, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from studio.errors import ApiError
 from studio.lifecycle import TRANSITIONS, Action, State, require
+from studio.rules import AnswerStatus
 from studio.schemas import (
     AnswerOut,
     AssessmentIn,
+    AssessmentListOut,
     AssessmentOut,
-    AssessmentRef,
+    AssessmentSummary,
     GoalOut,
     QuestionOut,
     SetupIn,
 )
-from studio.session import lock_session
-from studio.tables import answer, assessment, goal, question
+from studio.tables import answer, assessment, goal, question, review
 
 
 def not_found() -> ApiError:
-    """Return the error for anything missing or owned by another session."""
+    """Return the error for anything missing or owned by another teacher."""
     return ApiError(404, "not_found", "Not found.")
 
 
 def load_assessment(
-    conn: Connection, session_id: str, assessment_id: UUID, action: Action, *, lock: bool = False
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, action: Action, *, lock: bool = False
 ) -> Row[Any]:
-    """Load the session's assessment if `action` is allowed; `lock` it for a write."""
+    """Load the teacher's assessment if `action` is allowed; `lock` it for a write."""
     query = select(assessment).where(
-        assessment.c.id == assessment_id, assessment.c.session_id == session_id
+        assessment.c.id == assessment_id, assessment.c.teacher_id == teacher_id
     )
     row = conn.execute(query.with_for_update() if lock else query).first()
     if row is None:
@@ -96,42 +97,26 @@ def list_answers(conn: Connection, assessment_id: UUID) -> list[AnswerOut]:
     return [AnswerOut.model_validate(dict(row)) for row in rows]
 
 
-def session_assessment(conn: Connection, session_id: str) -> AssessmentRef | None:
-    """Return the id, state and revision of the session's assessment, if any."""
-    row = conn.execute(
-        select(assessment.c.id, assessment.c.state, assessment.c.revision).where(
-            assessment.c.session_id == session_id
-        )
-    ).first()
-    return None if row is None else AssessmentRef(id=row.id, state=row.state, revision=row.revision)
+def _stored(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> AssessmentOut | None:
+    """Return the teacher's stored assessment for a replayed create, in any state.
 
-
-def _stored(conn: Connection, session_id: str, assessment_id: UUID) -> AssessmentOut | None:
-    """Return the session's stored assessment for a replayed create, in any state.
-
-    None means the id is free and the session has no assessment yet.
+    None means the id is free; another teacher's id is `not_found`.
     """
-    existing = conn.execute(
-        select(assessment.c.id, assessment.c.session_id).where(
-            or_(assessment.c.id == assessment_id, assessment.c.session_id == session_id)
-        )
-    ).all()
-    mine = next((row for row in existing if row.session_id == session_id), None)
-    if mine is not None and mine.id == assessment_id:  # a replay reads the stored record
-        return get_assessment(conn, session_id, assessment_id)
-    if any(row.id == assessment_id for row in existing):  # another session's id
+    owner = conn.execute(
+        select(assessment.c.teacher_id).where(assessment.c.id == assessment_id)
+    ).scalar_one_or_none()
+    if owner is None:
+        return None
+    if owner != teacher_id:
         raise not_found()
-    if mine is not None:
-        raise ApiError(409, "assessment_exists", "This session already has an assessment.")
-    return None
+    return get_assessment(conn, teacher_id, assessment_id)
 
 
 def create_assessment(
-    conn: Connection, session_id: str, assessment_id: UUID, data: AssessmentIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, data: AssessmentIn
 ) -> tuple[AssessmentOut, bool]:
-    """Create the session's assessment; a replay returns the stored one. True if created."""
-    lock_session(conn, session_id)  # Start over may have deleted it since the request began
-    stored = _stored(conn, session_id, assessment_id)
+    """Create one of the teacher's assessments; a replay returns the stored one. True if created."""
+    stored = _stored(conn, teacher_id, assessment_id)
     if stored is not None:
         return stored, False
     try:
@@ -139,7 +124,7 @@ def create_assessment(
             conn.execute(
                 insert(assessment).values(
                     id=assessment_id,
-                    session_id=session_id,
+                    teacher_id=teacher_id,
                     title=data.title,
                     source_filename=data.source_filename,
                     source_text=data.source_text,
@@ -151,12 +136,12 @@ def create_assessment(
     except IntegrityError:
         # A concurrent create committed first (possible where no write lock is held up
         # front, e.g. PostgreSQL): answer as if this request had arrived after it.
-        stored = _stored(conn, session_id, assessment_id)
+        stored = _stored(conn, teacher_id, assessment_id)
         if stored is None:
             raise
         return stored, False
     _insert_goals(conn, assessment_id, data)
-    return get_assessment(conn, session_id, assessment_id), True
+    return get_assessment(conn, teacher_id, assessment_id), True
 
 
 def _insert_goals(conn: Connection, assessment_id: UUID, data: AssessmentIn) -> None:
@@ -169,9 +154,9 @@ def _insert_goals(conn: Connection, assessment_id: UUID, data: AssessmentIn) -> 
     )
 
 
-def get_assessment(conn: Connection, session_id: str, assessment_id: UUID) -> AssessmentOut:
-    """Return the full assessment owned by the session."""
-    row = load_assessment(conn, session_id, assessment_id, Action.READ)
+def get_assessment(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> AssessmentOut:
+    """Return the full assessment owned by the teacher."""
+    row = load_assessment(conn, teacher_id, assessment_id, Action.READ)
     goals = conn.execute(
         select(goal.c.id, goal.c.position, goal.c.text)
         .where(goal.c.assessment_id == assessment_id)
@@ -192,14 +177,14 @@ def get_assessment(conn: Connection, session_id: str, assessment_id: UUID) -> As
 
 
 def edit_setup(
-    conn: Connection, session_id: str, assessment_id: UUID, data: SetupIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, data: SetupIn
 ) -> AssessmentOut:
     """Replace the title, submission and goals while in setup; return the stored result.
 
     No question exists in setup, so the goals are replaced with new ids. Drafts made
     for the old revision stop applying because the revision changes.
     """
-    row = load_assessment(conn, session_id, assessment_id, Action.EDIT, lock=True)
+    row = load_assessment(conn, teacher_id, assessment_id, Action.EDIT, lock=True)
     # Compared in Python first: a revision too large for SQLite cannot be bound.
     check_revision(row, data.revision)
     result = conn.execute(
@@ -220,4 +205,57 @@ def edit_setup(
         raise _stale()
     conn.execute(delete(goal).where(goal.c.assessment_id == assessment_id))
     _insert_goals(conn, assessment_id, data)
-    return get_assessment(conn, session_id, assessment_id)
+    return get_assessment(conn, teacher_id, assessment_id)
+
+
+def list_assessments(conn: Connection, teacher_id: UUID) -> AssessmentListOut:
+    """Return the teacher's assessments, newest first, with what deleting each removes."""
+    questions = (
+        select(func.count())
+        .select_from(question)
+        .where(question.c.assessment_id == assessment.c.id)
+        .scalar_subquery()
+    )
+    answers = (
+        select(func.count())
+        .select_from(answer.join(question, question.c.id == answer.c.question_id))
+        .where(
+            question.c.assessment_id == assessment.c.id,
+            answer.c.status == AnswerStatus.ANSWERED,
+        )
+        .scalar_subquery()
+    )
+    decisions = (
+        select(func.count())
+        .select_from(review.join(goal, goal.c.id == review.c.goal_id))
+        .where(goal.c.assessment_id == assessment.c.id)
+        .scalar_subquery()
+    )
+    rows = conn.execute(
+        select(
+            assessment.c.id,
+            assessment.c.title,
+            assessment.c.state,
+            assessment.c.revision,
+            assessment.c.created_at,
+            questions.label("question_count"),
+            answers.label("answer_count"),
+            decisions.label("decision_count"),
+        )
+        .where(assessment.c.teacher_id == teacher_id)
+        .order_by(assessment.c.created_at.desc(), assessment.c.id)
+    ).mappings()
+    return AssessmentListOut(
+        assessments=[AssessmentSummary.model_validate(dict(row)) for row in rows]
+    )
+
+
+def delete_assessment(conn: Connection, teacher_id: UUID, assessment_id: UUID) -> None:
+    """Delete one of the teacher's assessments in any state; foreign keys cascade."""
+    result = conn.execute(
+        delete(assessment).where(
+            assessment.c.id == assessment_id, assessment.c.teacher_id == teacher_id
+        )
+    )
+    if result.rowcount == 0:
+        raise not_found()

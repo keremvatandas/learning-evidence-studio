@@ -6,10 +6,12 @@ from pathlib import Path
 
 from flask import Flask, Response, send_from_directory
 
+from studio.cli import register_commands
 from studio.db import init_db
 from studio.error_handlers import register_error_handlers
 from studio.openapi import init_app as init_openapi
 from studio.routes import api
+from studio.throttle import THROTTLE_KEY, LoginThrottle
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -36,10 +38,16 @@ def _environment_config() -> dict[str, object]:
 
 
 def _register_ui(app: Flask, static_dir: str) -> None:
-    """Serve the built UI: `index.html` at `/` and its hashed files under `/assets/`."""
+    """Serve the built UI: `index.html` at the UI's addresses, hashed files under `/assets/`.
+
+    The addresses are the routes of `frontend/src/router.tsx`.
+    """
 
     @app.get("/")
-    def index() -> Response:
+    @app.get("/login")
+    @app.get("/assessments")
+    @app.get("/assessments/<page>")
+    def index(page: str | None = None) -> Response:
         response = send_from_directory(static_dir, "index.html")
         response.cache_control.no_cache = True
         return response
@@ -78,6 +86,8 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     if app.config["DATABASE_URL"] == default_url:
         os.makedirs(app.instance_path, exist_ok=True)
     init_db(app)
+    app.extensions[THROTTLE_KEY] = LoginThrottle()
+    register_commands(app)
     app.register_blueprint(api)
     init_openapi(app)
     if app.config["STATIC_DIR"]:

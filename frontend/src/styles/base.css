@@ -152,6 +152,13 @@ h3 {
   opacity: 0.7;
 }
 
+/* A link that looks like a button, e.g. "New assessment". */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 /* Form fields */
 
 .field-label {

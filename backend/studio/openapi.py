@@ -32,22 +32,31 @@ ERRORS: dict[str, tuple[int, str]] = {
     "bad_request": (400, "The body is not valid JSON."),
     "csrf_failed": (
         403,
-        "A write without a live session or the matching `X-CSRF-Token`; also a create or "
-        "Start over whose session was deleted meanwhile.",
+        "A write without a live session or the matching `X-CSRF-Token`; also a sign-in or "
+        "sign-out whose session was replaced or deleted meanwhile.",
     ),
+    "invalid_credentials": (
+        401,
+        "The email has no account or the password is wrong; the answer does not say which.",
+    ),
+    "not_signed_in": (401, "No teacher is signed in on this session, or there is no session."),
     "not_found": (
         404,
-        "A path id is not a UUID, does not exist, or belongs to another session; a read "
-        "without a session answers this too.",
+        "A path id is not a UUID, does not exist, or belongs to another teacher.",
     ),
     "invalid_state": (409, "The assessment's state does not allow the request."),
     "stale_revision": (409, "The request's `revision` is not the stored one; nothing changed."),
-    "assessment_exists": (409, "The session already has an assessment with another id."),
+    "email_taken": (409, "An account with this email already exists; `field` is `email`."),
     "unanswered_questions": (
         409,
         "`confirmSkipped` is false while questions have no answer; nothing changed.",
     ),
     "request_entity_too_large": (413, "The body is larger than 64 KiB."),
+    "too_many_attempts": (
+        429,
+        "Five failed sign-ins for this email within 15 minutes, counted in the server "
+        "process's memory; sign-in for it is refused until the oldest is 15 minutes old.",
+    ),
     "validation_error": (
         422,
         "A value breaks a schema or domain rule; `field` is the dotted path of the first "
@@ -65,7 +74,8 @@ ERRORS: dict[str, tuple[int, str]] = {
 
 # Swagger UI groups operations by tag in this order, each in document (route) order.
 TAGS = {
-    "Session": "The anonymous device session and its CSRF token; Start over.",
+    "Session": "The device session and its CSRF token; registering, signing in and out.",
+    "Assessments": "The signed-in teacher's assessments: the list and deleting one.",
     "Setup": "Creating the assessment, editing it and approving its question set.",
     "Interview": "The student's answers and the end of the interview.",
     "Report": "The teacher's evidence report and per-goal decisions.",
@@ -88,7 +98,7 @@ _SECURITY_SCHEMES = {
     "csrfToken": {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
 }
 
-SessionUse = Literal["none", "optional", "required"]
+SessionUse = Literal["none", "optional", "required", "teacher"]
 # The `$ref` of each model in the mode it is used in: a model read and written can have a
 # schema each way (different aliases), and each use must point at its own.
 Refs = dict[tuple[type[BaseModel], JsonSchemaMode], str]
@@ -115,7 +125,7 @@ def operation[F: Callable[..., object]](
     response: type[BaseModel] | None = None,
     statuses: tuple[int, ...] = (200,),
     action: Action | None = None,
-    session: SessionUse = "required",
+    session: SessionUse = "teacher",
     errors: tuple[str, ...] = (),
 ) -> Callable[[F], F]:
     """Describe a handler for the OpenAPI document; the states come from the lifecycle."""
@@ -326,11 +336,14 @@ def _operation(
             "content": {"application/json": {"schema": {"$ref": refs[meta.request, "validation"]}}},
         }
     item["responses"] = _responses(meta, write, bool(parameters), refs)
-    item["security"] = {
-        "none": [],
-        "optional": [{}, {"sessionCookie": []}],
-        "required": [{"sessionCookie": [], "csrfToken": []} if write else {"sessionCookie": []}],
-    }[meta.session]
+    if meta.session == "none":
+        item["security"] = []
+    elif meta.session == "optional":
+        item["security"] = [{}, {"sessionCookie": []}]
+    else:
+        item["security"] = [
+            {"sessionCookie": [], "csrfToken": []} if write else {"sessionCookie": []}
+        ]
     return item
 
 
@@ -359,10 +372,11 @@ def _responses(meta: Operation, write: bool, path_ids: bool, refs: Refs) -> dict
         codes += ["bad_request", "request_entity_too_large", "validation_error"]
     if write:
         codes.append("csrf_failed")
-    # A path id can be unknown, foreign or not a UUID. A read without a session finds
-    # nothing; a write without one fails the CSRF check first.
-    if path_ids or (meta.session == "required" and not write):
+    # A path id can be unknown, foreign or not a UUID.
+    if path_ids:
         codes.append("not_found")
+    if meta.session == "teacher":
+        codes.append("not_signed_in")
     if 0 < len(meta.states) < len(State):
         codes.append("invalid_state")
     codes += [*meta.errors, "internal_error", "busy"]

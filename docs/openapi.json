@@ -13,7 +13,11 @@
   "tags": [
     {
       "name": "Session",
-      "description": "The anonymous device session and its CSRF token; Start over."
+      "description": "The device session and its CSRF token; registering, signing in and out."
+    },
+    {
+      "name": "Assessments",
+      "description": "The signed-in teacher's assessments: the list and deleting one."
     },
     {
       "name": "Setup",
@@ -97,8 +101,8 @@
           "Session"
         ],
         "operationId": "getSession",
-        "summary": "Return the CSRF token and assessment, creating the session on first visit.",
-        "description": "Without a cookie that names a live session, this creates an anonymous session and\nsets the `studio_session` cookie (HttpOnly, SameSite=Strict). `csrfToken` stays the\nsame for the session: send it as `X-CSRF-Token` on every write. `assessment` is\n`null` until the session creates one.",
+        "summary": "Return the CSRF token and the signed-in teacher, creating the session on first visit.",
+        "description": "Without a cookie that names a live session, this creates an anonymous session and\nsets the `studio_session` cookie (HttpOnly, SameSite=Strict). `csrfToken` stays the\nsame for the session: send it as `X-CSRF-Token` on every write. `teacher` is `null`\nuntil a teacher signs in.",
         "responses": {
           "200": {
             "description": "OK",
@@ -123,14 +127,137 @@
             "sessionCookie": []
           }
         ]
-      },
-      "delete": {
+      }
+    },
+    "/auth/register": {
+      "post": {
         "tags": [
           "Session"
         ],
-        "operationId": "endSession",
-        "summary": "Delete the session and everything it owns.",
-        "description": "The cookie is left alone: a delayed response must not expire the cookie of a\nsession created since. The stale cookie names no session, so the next\n`GET /session` starts a new one and replaces it. A second delete answers\n`403 csrf_failed`.",
+        "operationId": "register",
+        "summary": "Create a teacher account and sign in to it.",
+        "description": "The email is stored lower-cased without surrounding spaces; the password (8 to 128\ncharacters) only as a Werkzeug scrypt hash. Signing in replaces the session: the\nresponse sets a new `studio_session` cookie and carries the new `csrfToken`, and the\nold token stops working. An email that already has an account answers\n`409 email_taken`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/EmailTaken"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "login",
+        "summary": "Sign in as a teacher.",
+        "description": "A wrong password and an unknown email get the same `401 invalid_credentials`. After\nfive failures for one email within 15 minutes this answers `429 too_many_attempts`,\neven for the right password, until the oldest failure is 15 minutes old; the count is\nkept in the server process's memory. Success replaces the session as\n`POST /auth/register` does.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/InvalidCredentials"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyAttempts"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "logout",
+        "summary": "Sign out: delete the session.",
+        "description": "The teacher's assessments stay. The cookie is left alone: a delayed response must not\nexpire the cookie of a session created since. The stale cookie names no session, so\nthe next `GET /session` starts a new, anonymous one. A second sign-out answers\n`403 csrf_failed`.",
         "responses": {
           "204": {
             "description": "No Content"
@@ -182,14 +309,96 @@
         "security": []
       }
     },
+    "/assessments": {
+      "get": {
+        "tags": [
+          "Assessments"
+        ],
+        "operationId": "listAssessments",
+        "summary": "List the signed-in teacher's assessments, newest first.",
+        "description": "Each carries what deleting it would remove: its questions, the answered ones among\nthem (a skip carries no answer) and the recorded decisions.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentListOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/assessments/{assessmentId}": {
+      "delete": {
+        "tags": [
+          "Assessments"
+        ],
+        "operationId": "deleteAssessment",
+        "summary": "Delete an assessment with its goals, questions, answers and decisions, in any state.",
+        "description": "An id that does not exist or belongs to another teacher answers `404`, so a repeated\ndelete does too.",
+        "parameters": [
+          {
+            "name": "assessmentId",
+            "in": "path",
+            "required": true,
+            "description": "A value that is not a UUID answers `404`.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
+          "403": {
+            "$ref": "#/components/responses/CsrfFailed"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
       "put": {
         "tags": [
           "Setup"
         ],
         "operationId": "putAssessment",
-        "summary": "Create the session's assessment, or return it again on a replay.",
-        "description": "The client picks the id, a random UUID. A new assessment answers `201` in `setup` at\nrevision 1. Repeating the request (same id, same session, valid body) answers `200`\nwith what is stored now, in any state, whatever the body says. An id another session\nholds answers `404`.",
+        "summary": "Create one of the teacher's assessments, or return it again on a replay.",
+        "description": "The client picks the id, a random UUID. A new assessment answers `201` in `setup` at\nrevision 1. Repeating the request (same id, same teacher, valid body) answers `200`\nwith what is stored now, in any state, whatever the body says. An id another teacher\nholds answers `404`.",
         "parameters": [
           {
             "name": "assessmentId",
@@ -236,14 +445,14 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/AssessmentExists"
           },
           "413": {
             "$ref": "#/components/responses/RequestEntityTooLarge"
@@ -294,6 +503,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -355,6 +567,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
           },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
@@ -437,6 +652,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
           },
@@ -517,6 +735,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
           },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
@@ -609,6 +830,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
           },
@@ -683,6 +907,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
+          },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
           },
@@ -750,6 +977,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -824,6 +1054,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotSignedIn"
           },
           "403": {
             "$ref": "#/components/responses/CsrfFailed"
@@ -946,6 +1179,21 @@
         ],
         "type": "object"
       },
+      "AssessmentListOut": {
+        "additionalProperties": false,
+        "properties": {
+          "assessments": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assessments"
+        ],
+        "type": "object"
+      },
       "AssessmentOut": {
         "additionalProperties": false,
         "properties": {
@@ -1005,11 +1253,14 @@
         ],
         "type": "object"
       },
-      "AssessmentRef": {
+      "AssessmentSummary": {
         "additionalProperties": false,
         "properties": {
           "id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "title": {
             "type": "string"
           },
           "state": {
@@ -1017,12 +1268,30 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "questionCount": {
+            "type": "integer"
+          },
+          "answerCount": {
+            "type": "integer"
+          },
+          "decisionCount": {
+            "type": "integer"
           }
         },
         "required": [
           "id",
+          "title",
           "state",
-          "revision"
+          "revision",
+          "createdAt",
+          "questionCount",
+          "answerCount",
+          "decisionCount"
         ],
         "type": "object"
       },
@@ -1076,6 +1345,27 @@
           "questionId",
           "factor",
           "status"
+        ],
+        "type": "object"
+      },
+      "CredentialsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "Compared without case or surrounding spaces; shaped name@domain.tld.",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "password": {
+            "description": "Stored only as a scrypt hash; never returned or logged.",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
         ],
         "type": "object"
       },
@@ -1582,24 +1872,20 @@
           "csrfToken": {
             "type": "string"
           },
-          "assessment": {
+          "teacher": {
             "additionalProperties": false,
             "properties": {
               "id": {
                 "format": "uuid",
                 "type": "string"
               },
-              "state": {
-                "$ref": "#/components/schemas/State"
-              },
-              "revision": {
-                "type": "integer"
+              "email": {
+                "type": "string"
               }
             },
             "required": [
               "id",
-              "state",
-              "revision"
+              "email"
             ],
             "type": "object",
             "nullable": true
@@ -1607,7 +1893,7 @@
         },
         "required": [
           "csrfToken",
-          "assessment"
+          "teacher"
         ],
         "type": "object"
       },
@@ -1661,6 +1947,23 @@
         ],
         "type": "string"
       },
+      "TeacherOut": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ],
+        "type": "object"
+      },
       "Error": {
         "type": "object",
         "description": "Every error body. `code` is the contract; `message` is for people.",
@@ -1694,7 +1997,27 @@
         }
       },
       "CsrfFailed": {
-        "description": "`csrf_failed`: A write without a live session or the matching `X-CSRF-Token`; also a create or Start over whose session was deleted meanwhile.",
+        "description": "`csrf_failed`: A write without a live session or the matching `X-CSRF-Token`; also a sign-in or sign-out whose session was replaced or deleted meanwhile.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidCredentials": {
+        "description": "`invalid_credentials`: The email has no account or the password is wrong; the answer does not say which.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotSignedIn": {
+        "description": "`not_signed_in`: No teacher is signed in on this session, or there is no session.",
         "content": {
           "application/json": {
             "schema": {
@@ -1704,7 +2027,7 @@
         }
       },
       "NotFound": {
-        "description": "`not_found`: A path id is not a UUID, does not exist, or belongs to another session; a read without a session answers this too.",
+        "description": "`not_found`: A path id is not a UUID, does not exist, or belongs to another teacher.",
         "content": {
           "application/json": {
             "schema": {
@@ -1733,8 +2056,8 @@
           }
         }
       },
-      "AssessmentExists": {
-        "description": "`assessment_exists`: The session already has an assessment with another id.",
+      "EmailTaken": {
+        "description": "`email_taken`: An account with this email already exists; `field` is `email`.",
         "content": {
           "application/json": {
             "schema": {
@@ -1755,6 +2078,16 @@
       },
       "RequestEntityTooLarge": {
         "description": "`request_entity_too_large`: The body is larger than 64 KiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooManyAttempts": {
+        "description": "`too_many_attempts`: Five failed sign-ins for this email within 15 minutes, counted in the server process's memory; sign-in for it is refused until the oldest is 15 minutes old.",
         "content": {
           "application/json": {
             "schema": {

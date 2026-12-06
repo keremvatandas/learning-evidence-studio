@@ -58,7 +58,8 @@ test('Swagger UI and the app start one session, not two, when both ask at once',
     getSession.locator('.live-responses-table tbody .response-col_status'),
   ).toHaveText('200')
   await expect(
-    app.getByRole('heading', { level: 1, name: 'Set up an assessment' }),
+    app.getByRole('heading', { level: 1, name: 'Sign in' }),
   ).toBeVisible()
-  expect(await Promise.all(created)).toEqual([true, false])
+  // The app loads the session twice (dashboard, then sign-in); one is created.
+  expect((await Promise.all(created)).filter(Boolean)).toHaveLength(1)
 })

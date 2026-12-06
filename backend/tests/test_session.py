@@ -1,20 +1,22 @@
 """Tests for the session cookie, CSRF protection and session deletion."""
 
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
-from sqlalchemy import func, select
+from sqlalchemy import insert, select
 
 from studio.app import create_app
 from studio.db import read_transaction, write_transaction
 from studio.errors import ApiError
-from studio.session import delete_session
-from studio.tables import assessment
+from studio.session import create_session, delete_session, load_session, replace_session
 from studio.tables import session as session_table
-from tests.conftest import create_example
+from studio.tables import teacher
+from tests.conftest import TEACHER_PASSWORD, anonymous_csrf, create_example, register
 
 
 def _session_rows(app: Flask) -> list[tuple[str, str]]:
@@ -28,7 +30,7 @@ def test_first_visit_creates_a_session_cookie(app: Flask, client: FlaskClient) -
 
     assert response.status_code == 200
     body = response.get_json()
-    assert body["assessment"] is None
+    assert body["teacher"] is None
     assert body["csrfToken"]
     header = response.headers["Set-Cookie"]
     assert header.startswith("studio_session=")
@@ -76,8 +78,8 @@ def test_cookie_is_secure_when_configured(tmp_path: Path) -> None:
 def test_write_without_csrf_token_is_rejected(app: Flask, client: FlaskClient) -> None:
     client.get("/api/session")
 
-    missing = client.delete("/api/session")
-    wrong = client.delete("/api/session", headers={"X-CSRF-Token": "wrong"})
+    missing = client.post("/api/auth/logout")
+    wrong = client.post("/api/auth/logout", headers={"X-CSRF-Token": "wrong"})
 
     for response in (missing, wrong):
         assert response.status_code == 403
@@ -86,40 +88,10 @@ def test_write_without_csrf_token_is_rejected(app: Flask, client: FlaskClient) -
 
 
 def test_write_without_session_is_rejected(client: FlaskClient) -> None:
-    response = client.delete("/api/session", headers={"X-CSRF-Token": "anything"})
+    response = client.post("/api/auth/logout", headers={"X-CSRF-Token": "anything"})
 
     assert response.status_code == 403
     assert response.get_json()["code"] == "csrf_failed"
-
-
-def test_delete_session_removes_it_and_leaves_the_cookie_alone(
-    app: Flask, client: FlaskClient, csrf: dict[str, str]
-) -> None:
-    """A delayed 204 must not expire the cookie of a session created since."""
-    response = client.delete("/api/session", headers=csrf)
-
-    assert response.status_code == 204
-    assert "Set-Cookie" not in response.headers
-    assert _session_rows(app) == []
-
-    fresh = client.get("/api/session")  # the stale cookie names no session
-    assert fresh.headers["Set-Cookie"].startswith("studio_session=")
-    assert fresh.get_json()["csrfToken"] != csrf["X-CSRF-Token"]
-    assert fresh.get_json()["assessment"] is None
-
-
-def test_delete_session_cascades_to_what_it_owns(
-    app: Flask, client: FlaskClient, csrf: dict[str, str]
-) -> None:
-    create_example(client, csrf)
-    [(session_id, _csrf_token)] = _session_rows(app)
-
-    with app.app_context(), write_transaction() as conn:
-        delete_session(conn, session_id)
-
-    assert _session_rows(app) == []
-    with app.app_context(), read_transaction() as conn:
-        assert conn.execute(select(func.count()).select_from(assessment)).scalar_one() == 0
 
 
 def test_deleting_a_session_that_is_gone_is_a_csrf_failure(app: Flask) -> None:
@@ -127,3 +99,48 @@ def test_deleting_a_session_that_is_gone_is_a_csrf_failure(app: Flask) -> None:
         delete_session(conn, "already-deleted")
 
     assert (caught.value.status, caught.value.code) == (403, "csrf_failed")
+
+
+def test_replacing_a_session_signs_in_with_new_tokens(app: Flask) -> None:
+    teacher_id = uuid4()
+    with app.app_context(), write_transaction() as conn:
+        conn.execute(
+            insert(teacher).values(
+                id=teacher_id,
+                email="ada@example.com",
+                password_hash="x",
+                created_at=datetime.now(UTC),
+            )
+        )
+        old_token, old = create_session(conn)
+        new_token, new = replace_session(conn, old.id, teacher_id)
+
+    with app.app_context(), read_transaction() as conn:
+        assert load_session(conn, old_token) is None
+        assert load_session(conn, new_token) == new
+    assert new.teacher_id == teacher_id
+    assert old.teacher_id is None
+    assert new.csrf_token != old.csrf_token
+
+
+def test_replacing_a_session_that_is_gone_is_a_csrf_failure(app: Flask) -> None:
+    with app.app_context(), write_transaction() as conn, pytest.raises(ApiError) as caught:
+        replace_session(conn, "already-replaced", uuid4())
+
+    assert (caught.value.status, caught.value.code) == (403, "csrf_failed")
+
+
+def test_signing_out_keeps_the_teachers_assessments(client: FlaskClient) -> None:
+    csrf = register(client, "ada@example.com")
+    created = create_example(client, csrf)
+    url = f"/api/assessments/{created['id']}"
+
+    assert client.post("/api/auth/logout", headers=csrf).status_code == 204
+    assert client.get(url).get_json()["code"] == "not_signed_in"
+    client.post(
+        "/api/auth/login",
+        json={"email": "ada@example.com", "password": TEACHER_PASSWORD},
+        headers=anonymous_csrf(client),
+    )
+
+    assert client.get(url).get_json() == created

@@ -14,10 +14,10 @@ from studio.tables import goal, question
 
 
 def draft_questions(
-    conn: Connection, session_id: str, assessment_id: UUID, data: DraftsIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, data: DraftsIn
 ) -> DraftsOut:
     """Propose the example questions for the example package; otherwise ask for manual ones."""
-    row = load_assessment(conn, session_id, assessment_id, Action.DRAFT)
+    row = load_assessment(conn, teacher_id, assessment_id, Action.DRAFT)
     check_revision(row, data.revision)
     goals = conn.execute(
         select(goal.c.id, goal.c.text)
@@ -35,10 +35,10 @@ def draft_questions(
 
 
 def approve_questions(
-    conn: Connection, session_id: str, assessment_id: UUID, data: InterviewIn
+    conn: Connection, teacher_id: UUID, assessment_id: UUID, data: InterviewIn
 ) -> InterviewOut:
     """Store the approved question set and start the interview, atomically."""
-    row = load_assessment(conn, session_id, assessment_id, Action.APPROVE, lock=True)
+    row = load_assessment(conn, teacher_id, assessment_id, Action.APPROVE, lock=True)
     # Drafts for an older revision may cite goals a setup edit has replaced: report the
     # stale revision, not their goal ids.
     check_revision(row, data.revision)

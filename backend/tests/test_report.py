@@ -86,9 +86,11 @@ def test_full_journey(app: Flask, client: FlaskClient) -> None:
     for stamp in stamps:
         assert started <= _utc(stamp) <= datetime.now(UTC)
 
-    assert client.delete("/api/session", headers=csrf).status_code == 204
-    assert set(_row_counts(app).values()) == {0}
-    assert client.get("/api/session").get_json()["assessment"] is None
+    assert client.post("/api/auth/logout", headers=csrf).status_code == 204
+    counts = _row_counts(app)
+    assert counts["session"] == 0
+    assert counts["assessment"] == 1  # signing out keeps the teacher's work
+    assert client.get(url).status_code == 401
 
 
 def test_rejected_review_keeps_the_previous_decision(

@@ -1,10 +1,11 @@
-"""Anonymous device sessions: the cookie token is only ever stored as a hash."""
+"""Device sessions, anonymous or signed in: the cookie token is only stored as a hash."""
 
 import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import Connection, delete, insert, select
 
@@ -14,23 +15,27 @@ from studio.tables import session as session_table
 
 @dataclass(frozen=True)
 class Session:
-    """A loaded session; `id` is the hash of the cookie token."""
+    """A loaded session; `id` is the hash of the cookie token, `teacher_id` None until sign-in."""
 
     id: str
     csrf_token: str
+    teacher_id: UUID | None
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(conn: Connection) -> tuple[str, Session]:
+def create_session(conn: Connection, teacher_id: UUID | None = None) -> tuple[str, Session]:
     """Create a session and return the raw cookie token with it."""
     token = secrets.token_urlsafe(32)
-    created = Session(id=_hash(token), csrf_token=secrets.token_urlsafe(32))
+    created = Session(id=_hash(token), csrf_token=secrets.token_urlsafe(32), teacher_id=teacher_id)
     conn.execute(
         insert(session_table).values(
-            id=created.id, csrf_token=created.csrf_token, created_at=datetime.now(UTC)
+            id=created.id,
+            csrf_token=created.csrf_token,
+            teacher_id=teacher_id,
+            created_at=datetime.now(UTC),
         )
     )
     return token, created
@@ -41,15 +46,33 @@ def load_session(conn: Connection, token: str | None) -> Session | None:
     if not token:
         return None
     row = conn.execute(
-        select(session_table.c.id, session_table.c.csrf_token).where(
+        select(session_table.c.id, session_table.c.csrf_token, session_table.c.teacher_id).where(
             session_table.c.id == _hash(token)
         )
     ).first()
-    return None if row is None else Session(id=row.id, csrf_token=row.csrf_token)
+    if row is None:
+        return None
+    return Session(id=row.id, csrf_token=row.csrf_token, teacher_id=row.teacher_id)
+
+
+def replace_session(conn: Connection, session_id: str, teacher_id: UUID) -> tuple[str, Session]:
+    """Sign in: swap the caller's session for a new one that carries `teacher_id`.
+
+    New tokens on sign-in mean a token obtained before it (one planted by someone else,
+    say) never carries the teacher. Raise `csrf_failed` if the old session is already
+    gone, like a late duplicate of the same sign-in.
+    """
+    delete_session(conn, session_id)
+    return create_session(conn, teacher_id)
+
+
+def end_teacher_sessions(conn: Connection, teacher_id: UUID) -> None:
+    """Sign a teacher out everywhere (after an admin password reset)."""
+    conn.execute(delete(session_table).where(session_table.c.teacher_id == teacher_id))
 
 
 def delete_session(conn: Connection, session_id: str) -> None:
-    """Delete a session; foreign keys cascade to everything it owns.
+    """Delete a session (sign-out); signing out keeps the teacher's assessments.
 
     Raise `csrf_failed` if it was already gone: a late duplicate must not expire the
     cookie of the session that replaced it.
@@ -62,13 +85,6 @@ def delete_session(conn: Connection, session_id: str) -> None:
 def csrf_failed() -> ApiError:
     """Return the error for a write without a live session and its CSRF token."""
     return ApiError(403, "csrf_failed", "Missing or invalid CSRF token.")
-
-
-def lock_session(conn: Connection, session_id: str) -> None:
-    """Lock the session row for a write; raise `csrf_failed` if it was deleted meanwhile."""
-    query = select(session_table.c.id).where(session_table.c.id == session_id)
-    if conn.execute(query.with_for_update()).first() is None:
-        raise csrf_failed()
 
 
 def csrf_matches(session: Session | None, header: str | None) -> bool:

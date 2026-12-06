@@ -17,8 +17,12 @@ EXPECTED_OPERATIONS = {
     ("/health", "get"),
     ("/openapi.json", "get"),
     ("/session", "get"),
-    ("/session", "delete"),
+    ("/auth/register", "post"),
+    ("/auth/login", "post"),
+    ("/auth/logout", "post"),
     ("/example", "get"),
+    ("/assessments", "get"),
+    ("/assessments/{assessmentId}", "delete"),
     ("/assessments/{assessmentId}", "put"),
     ("/assessments/{assessmentId}", "get"),
     ("/assessments/{assessmentId}/setup", "put"),
@@ -105,9 +109,10 @@ def test_every_operation_has_one_declared_tag_in_flow_order(spec: dict[str, Any]
 
     assert set(by_tag) <= set(declared)
     assert all(tag["description"] for tag in spec["tags"])
-    assert declared == ["Session", "Setup", "Interview", "Report", "Service"]
+    assert declared == ["Session", "Assessments", "Setup", "Interview", "Report", "Service"]
     assert {tag: by_tag[tag] for tag in declared} == {
-        "Session": ["getSession", "endSession"],
+        "Session": ["getSession", "register", "login", "logout"],
+        "Assessments": ["listAssessments", "deleteAssessment"],
         "Setup": [
             "getExample",
             "putAssessment",
@@ -198,8 +203,9 @@ def test_security_matches_what_the_handlers_require(spec: dict[str, Any]) -> Non
     assert security[("/example", "get")] == []
     assert security[("/openapi.json", "get")] == []
     assert security[("/session", "get")] == [{}, {"sessionCookie": []}]
+    assert security[("/assessments", "get")] == [{"sessionCookie": []}]
     assert security[("/assessments/{assessmentId}/report", "get")] == [{"sessionCookie": []}]
-    assert security[("/session", "delete")] == [{"sessionCookie": [], "csrfToken": []}]
+    assert security[("/auth/logout", "post")] == [{"sessionCookie": [], "csrfToken": []}]
     assert security[("/assessments/{assessmentId}", "put")] == [
         {"sessionCookie": [], "csrfToken": []}
     ]
