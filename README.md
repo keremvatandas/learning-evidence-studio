@@ -50,7 +50,9 @@ You need Docker with Compose 2.24 or newer. Port 8000 must be free.
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8000>. The built-in example ("Reservation lookup", a
+Open <http://127.0.0.1:8000>, not the `0.0.0.0` address in the server log:
+browsers do not treat that one as a secure context, and the app needs one.
+The built-in example ("Reservation lookup", a
 five-line Flask-style function with two learning goals) is loaded.
 
 1. Press **Review question drafts**, then **Approve and start interview**.

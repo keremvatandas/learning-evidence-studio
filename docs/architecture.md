@@ -297,4 +297,6 @@ architectural ones:
 - No schema migrations.
 - Server-side data never expires; it goes only through Start over or by
   removing the volume.
-- Session loading needs Web Locks, so a secure context (HTTPS or localhost).
+- Session loading needs Web Locks, so a secure context (HTTPS, or
+  `localhost` / `127.0.0.1`; not `0.0.0.0` or a LAN address over HTTP). The
+  error names the `localhost` address of the same port.

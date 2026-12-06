@@ -172,13 +172,23 @@ export function getHealth(): Promise<Health> {
  */
 let pendingSession: Promise<Session> | null = null
 
+/**
+ * Browsers offer Web Locks only to a secure context. Plain HTTP qualifies
+ * only on localhost and 127.0.0.1, not on 0.0.0.0 (the address a server log
+ * prints) or a LAN address, so name the local address of the same port.
+ */
+function lockUnavailableMessage(): string {
+  if (globalThis.isSecureContext !== false) {
+    return 'This browser has no Web Locks; open the app in a current browser.'
+  }
+  const local = new URL(location.href)
+  local.hostname = 'localhost'
+  return `This address is not a secure context, so the browser offers no Web Locks: open ${local.origin} on this computer, or serve the app over HTTPS.`
+}
+
 async function loadSession(): Promise<Session> {
   if (!navigator.locks) {
-    throw new ApiError(
-      0,
-      'session_lock_unavailable',
-      'Open the app in a browser with Web Locks support, using HTTPS or localhost.',
-    )
+    throw new ApiError(0, 'session_lock_unavailable', lockUnavailableMessage())
   }
   // Tabs share cookies. Wait for the previous GET to apply Set-Cookie before
   // dispatching another one, including on the first visit and after a reset.

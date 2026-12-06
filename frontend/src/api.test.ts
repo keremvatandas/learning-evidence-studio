@@ -180,6 +180,19 @@ describe('CSRF protection', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('names the local address to open when the page is not a secure context', async () => {
+    vi.stubGlobal('navigator', {})
+    vi.stubGlobal('isSecureContext', false)
+    vi.stubGlobal('location', new URL('http://0.0.0.0:8000/'))
+
+    await expect(getSession()).rejects.toMatchObject({
+      code: 'session_lock_unavailable',
+      message: expect.stringContaining(
+        'open http://localhost:8000 on this computer',
+      ),
+    })
+  })
+
   it('sends the token from getSession on every write', async () => {
     fetchMock
       .mockResolvedValueOnce(
