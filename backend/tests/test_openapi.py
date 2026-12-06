@@ -161,6 +161,13 @@ def test_a_request_cannot_offer_a_pending_decision(spec: dict[str, Any]) -> None
     assert reported == {"sufficient", "follow_up", "pending"}
 
 
+def test_a_report_promises_an_answer_for_every_question(spec: dict[str, Any]) -> None:
+    schemas = spec["components"]["schemas"]
+    for model, field in [("CoverageOut", "status"), ("ReportQuestion", "answer")]:
+        assert field in schemas[model]["required"], model
+        assert "nullable" not in schemas[model]["properties"][field], model
+
+
 def test_a_model_read_and_written_refers_to_its_own_schema_each_way() -> None:
     class Shared(BaseModel):
         value: int = Field(validation_alias="value", serialization_alias="result")

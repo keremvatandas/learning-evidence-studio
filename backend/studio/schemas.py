@@ -266,14 +266,11 @@ class ReportAssessment(ApiModel):
     revision: int
 
 
-# The report exists only after completion, so these are never null there.
-_ANSWERED_BY_NOW = "Never null in a report: after completion every question has an answer."
-
-
+# A report exists only after completion, which records a skip for every unanswered question.
 class CoverageOut(ApiModel):
     question_id: UUID
     factor: Factor
-    status: Annotated[AnswerStatus | None, Field(description=_ANSWERED_BY_NOW)]
+    status: AnswerStatus
 
 
 class ReportAnswer(ApiModel):
@@ -289,7 +286,7 @@ class ReportQuestion(ApiModel):
     prompt: str
     line_start: int
     line_end: int
-    answer: Annotated[ReportAnswer | None, Field(description=_ANSWERED_BY_NOW)]
+    answer: ReportAnswer
 
 
 class ReportGoal(ApiModel):

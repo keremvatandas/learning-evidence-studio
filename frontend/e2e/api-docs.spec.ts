@@ -20,9 +20,18 @@ test('the API reference renders under its Content-Security-Policy', async ({
 
   await page.goto('/api/docs')
 
-  // Rendered: every tag section and operation, the stylesheet's icons included.
-  await expect(page.locator('.opblock-tag-section')).toHaveCount(5)
-  await expect(page.locator('.opblock')).toHaveCount(14)
+  // Rendered: a section per tag and a block per operation the document lists.
+  const spec = (await (await page.request.get('/api/openapi.json')).json()) as {
+    tags: unknown[]
+    paths: Record<string, Record<string, unknown>>
+  }
+  const operations = Object.values(spec.paths).flatMap((item) =>
+    Object.keys(item).filter((key) => key !== 'parameters'),
+  )
+  await expect(page.locator('.opblock-tag-section')).toHaveCount(
+    spec.tags.length,
+  )
+  await expect(page.locator('.opblock')).toHaveCount(operations.length)
   await expect(
     page.getByText('Approve the question set and start the interview.'),
   ).toBeVisible()

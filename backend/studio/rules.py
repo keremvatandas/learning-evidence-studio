@@ -116,7 +116,7 @@ class Coverage:
 
     question_id: UUID
     factor: Factor
-    status: AnswerStatus | None
+    status: AnswerStatus
 
 
 def factor_coverage(items: Iterable[Coverage]) -> list[Coverage]:

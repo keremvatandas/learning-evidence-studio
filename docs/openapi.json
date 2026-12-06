@@ -1069,14 +1069,7 @@
             "$ref": "#/components/schemas/Factor"
           },
           "status": {
-            "description": "Never null in a report: after completion every question has an answer.",
-            "enum": [
-              "answered",
-              "skipped",
-              null
-            ],
-            "type": "string",
-            "nullable": true
+            "$ref": "#/components/schemas/AnswerStatus"
           }
         },
         "required": [
@@ -1475,27 +1468,7 @@
             "type": "integer"
           },
           "answer": {
-            "additionalProperties": false,
-            "properties": {
-              "status": {
-                "$ref": "#/components/schemas/AnswerStatus"
-              },
-              "text": {
-                "type": "string"
-              },
-              "answeredAt": {
-                "format": "date-time",
-                "type": "string"
-              }
-            },
-            "required": [
-              "status",
-              "text",
-              "answeredAt"
-            ],
-            "type": "object",
-            "nullable": true,
-            "description": "Never null in a report: after completion every question has an answer."
+            "$ref": "#/components/schemas/ReportAnswer"
           }
         },
         "required": [
