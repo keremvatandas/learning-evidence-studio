@@ -269,7 +269,7 @@ test('teacher settings and student sign-in use separate sessions', async ({
   await registerTeacher(page)
   await page.getByRole('link', { name: 'Settings' }).click()
   await expect(heading(page, 'Settings')).toBeVisible()
-  await page.getByLabel('Provider').selectOption('anthropic')
+  await page.getByLabel('Provider', { exact: true }).selectOption('anthropic')
   await page.getByLabel('Model (optional)').fill('claude-test')
   await page.getByLabel('API key').fill(crypto.randomUUID())
   await page.getByRole('button', { name: 'Save AI settings' }).click()
@@ -301,7 +301,8 @@ test('teacher settings and student sign-in use separate sessions', async ({
     .locator('code')
     .innerText()
 
-  const learner = await browser.newPage()
+  const learnerContext = await browser.newContext()
+  const learner = await learnerContext.newPage()
   try {
     await learner.goto(new URL('/login', page.url()).href)
     await learner.getByRole('button', { name: 'Student', exact: true }).click()
@@ -322,7 +323,7 @@ test('teacher settings and student sign-in use separate sessions', async ({
     await page.getByRole('button', { name: 'Refresh assessment' }).click()
     await expect(heading(page, 'Evidence report')).toBeVisible()
   } finally {
-    await learner.close()
+    await learnerContext.close()
   }
 })
 
