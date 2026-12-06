@@ -20,9 +20,9 @@ The app runs on one device that changes hands twice.
 
 | Step | Who | What happens |
 | --- | --- | --- |
-| 01 Teacher setup | Teacher | Edit the title, the source text (shown with line numbers) and one to three learning goals. Review three to five questions: each belongs to a goal, names the kind of evidence it asks for and points at source lines. Approving the set starts the interview. |
-| 02 Assessment interview | Student | One question at a time, next to the source. Answer or skip, go back, then finish. After finishing, answers can no longer be changed. |
-| 03 Evidence report | Teacher | One card per goal with the original answers. Record "Sufficient evidence" or "Follow-up needed", cite the answers the decision rests on, add a note, print the report. |
+| 01 Teacher prepares | Teacher | Edit the title, the source text (shown with line numbers) and one to three learning goals. Review three to five questions: each belongs to a goal, names the kind of evidence it asks for and points at source lines. Approving the set starts the interview. |
+| 02 Student answers | Student | One question at a time, next to the source. Answer or skip, go back, then finish. After finishing, answers can no longer be changed. |
+| 03 Teacher decides | Teacher | One card per goal with the original answers. Record "Sufficient evidence" or "Follow-up needed", cite the answers the decision rests on, add a note, print the report. |
 
 Between the steps a handoff screen asks for the device to be passed on before
 the next person's screen opens. It is a reminder, not access control: the

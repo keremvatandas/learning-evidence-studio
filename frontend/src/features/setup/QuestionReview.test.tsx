@@ -66,6 +66,16 @@ const control = (label: string, name: string) =>
     { name },
   )
 
+it('says what approving does before the teacher approves', () => {
+  renderReview()
+
+  expect(screen.getByRole('button', approve)).toHaveAccessibleDescription(
+    expect.stringContaining(
+      'Approving locks the questions and the assignment. Then hand the device to the student.',
+    ),
+  )
+})
+
 beforeEach(() => {
   vi.resetAllMocks()
 })

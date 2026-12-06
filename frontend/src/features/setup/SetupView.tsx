@@ -289,8 +289,8 @@ export function SetupView({
     <>
       <ViewHeading>Set up an assessment</ViewHeading>
       <p className="view-lead">
-        Edit the submission and the learning goals the student should
-        demonstrate.
+        Check the assignment and the goals, review the questions, hand the
+        device to the student, then decide on each goal from the answers.
       </p>
       <form onSubmit={submit} noValidate>
         <div className="two-column">

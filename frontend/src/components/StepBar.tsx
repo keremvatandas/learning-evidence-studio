@@ -2,7 +2,8 @@ import './StepBar.css'
 
 export type Step = 1 | 2 | 3
 
-const STEPS = ['Teacher setup', 'Assessment interview', 'Evidence report']
+// Who acts in each step: the device changes hands between them.
+const STEPS = ['Teacher prepares', 'Student answers', 'Teacher decides']
 
 /** Shows progress through the three steps; it is not navigation. */
 export function StepBar({ current }: { current: Step }) {

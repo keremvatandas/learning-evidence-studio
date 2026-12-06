@@ -61,6 +61,7 @@ export function QuestionReview({
   const lastLine = lineCount(assessment.sourceText)
   const blockers = approvalBlockers(questions, assessment.goals, lastLine)
   const statusId = `${ids}-status`
+  const nextId = `${ids}-next`
 
   function approve() {
     return run(async () =>
@@ -200,12 +201,21 @@ export function QuestionReview({
       {error !== null && !fields.shown && (
         <ErrorAlert error={error} onRetry={approve} />
       )}
+      <p id={nextId} className="meta">
+        Approving locks the questions and the assignment. Then hand the device
+        to the student.
+      </p>
       <div className="actions">
         <button
           type="button"
           className="button"
           disabled={busy || blockers.length > 0}
-          aria-describedby={[statusId, fields.errorId('questions')]
+          // What blocks approval, or once nothing does, what approving does.
+          aria-describedby={[
+            statusId,
+            fields.errorId('questions'),
+            blockers.length === 0 && nextId,
+          ]
             .filter(Boolean)
             .join(' ')}
           onClick={approve}
